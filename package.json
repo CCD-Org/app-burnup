@@ -1,0 +1,20 @@
+{
+  "name": "app-burnup",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Forge: uniwersalny wykres burnup dla dowolnego JQL (zapisane i udostepniane burnupy, linie statusow, gadzet dashboardu)",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/kvs": "^2.1.4",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
+  },
+  "overrides": {
+    "prosemirror-view": "^1.42.3"
+  }
+}

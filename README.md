@@ -1,13 +1,29 @@
 # app-burnup
 
-Komponent zespolu **FRG** na platformie CI/CD (symulacja). 1 komponent = 1 repo.
+Aplikacja **Atlassian Forge** zespolu **FRG**, budowana i wydawana przez platforme CI/CD (Story FRG-8).
 
-Zasady:
-- zmiany tylko przez PR do `main`, **tytul PR z kluczem Story lub Bug** (np. `CICD-12 Dodanie walidacji`), squash merge;
-- merge do `main` -> (fake) deploy na TEST i zadanie w Jira -> Ready for Test;
-- wydanie (UAT/PROD) steruje zadanie Release w Jira (platforma odcina `release/X.Y` z `main`);
-- poprawka do wydania: PR do `main` + etykieta `backport release/X.Y` (bot zrobi PR do galezi wydania);
-- niegotowa funkcja przed odcieciem: etykieta `behind-flag` na zadaniu + flaga w `flags.yaml` wylaczona dla uat i prod;
-- `VERSION` = MAJOR.MINOR nastepnego wydania (po odcieciu bot podbija);
-- `api.json` - operacje udostepniane innym; `contracts/<dostawca>.json` - operacje uzywane od dostawcy;
-- `migrations/YYYYMMDDHHMM_opis.sql` - tylko expand/contract (DROP/RENAME wymaga etykiety `contract-phase`).
+**Burnup chart** - burnupy zapisywane i udostepniane jak filtry Jira.
+
+- **Apps > Burnups** (`jira:globalPage`): "My burnups" i "Shared with me"; tworzenie, edycja, podglad, kopia, usuwanie
+- **Udostepnianie**: prywatny (domyslnie), uzytkownicy, grupy, projekty (kto moze przegladac projekt), wszyscy.
+  Zmieniac i usuwac moze tylko wlasciciel; inni moga skopiowac. Dane zawsze `asUser` - kazdy widzi tylko swoje zadania
+- **Zakres**: wszystko pod wskazanym zadaniem (Epic, Initiative...) poziom po poziomie, opcjonalnie z sub-taskami
+  i dodatkowym filtrem JQL; albo dowolny JQL
+- **Miara**: liczba zadan, Story points (pierwsze wypelnione z "Story point estimate" / "Story Points") albo pole liczbowe;
+  wartosc dla zadan bez estymacji do ustawienia (np. 1)
+- **Linie**: Scope; Done = wybrane statusy zakonczenia; dodatkowe linie z zestawow statusow (np. "Delivered" =
+  Ready for UAT Deployment, In UAT Test, Ready for PROD, Done); Ideal (do daty docelowej); Forecast (tempo Done z 4 tygodni)
+- **Gadzet dashboardu**: pokazuje wybrany zapisany burnup
+
+Jak liczone (`src/lib/burnup.js`):
+- status zadania w kazdym dniu z historii zmian (`/changelog/bulkfetch`, pole status) - linia = zadania, ktorych status
+  w danym dniu nalezy do zestawu; ponowne otwarcie zdejmuje zadanie z Done
+- Scope(t) = zadania utworzone do dnia t; wartosci miary sa biezace; zadania wyjete z zakresu nie sa widoczne wstecz
+- os: co dzien do 62 dni, co tydzien do roku, dalej co 14 dni; okno maks. 2 lata; limit 5000 zadan / 20 s
+- burnupy w Forge storage (`burnup:<id>`); scopes: `read:jira-work`, `read:jira-user`, `storage:app`
+
+Srodowiska: TEST -> Forge `development`, UAT -> `staging`, PROD -> `production`; wszystkie na jednej stronie Jira.
+Testy logiki: `npm test` (node --test).
+
+Zasady repo jak w kazdym komponencie platformy: PR do `main` z kluczem Story/Bug w tytule, squash merge,
+wydanie sterowane zadaniem Release w Jira (FRG).
