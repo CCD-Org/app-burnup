@@ -1,40 +1,152 @@
 // Burnup chart - pure logic (no Forge imports, tested with node --test).
-// Scope(t) = measure of issues created by day t; Done(t) = measure of issues completed by day t.
-// Completion date = resolution date, else the date the status category changed to Done.
-// Measure values are current values (Jira search has no history of estimates).
+// Every issue has a status timeline built from its changelog, so each line can be evaluated on any past day:
+//   Scope(t) = measure of issues created by day t
+//   <line>(t) = measure of issues created by day t whose status on day t is in the line's status set
+// "Done" is the line made of the finished statuses; forecast and ideal line are based on it.
+// Measure values are current values (Jira keeps no searchable history of estimates).
 
 export const DAY = 86400000;
 export const MAX_DAYS = 730;
+export const MAX_LINES = 6;
 
-export const toDay = (iso) => (iso ? String(iso).slice(0, 10) : null);
+export const toDay = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return new Date(v).toISOString().slice(0, 10);
+  const s = String(v);
+  // Timestamps with an offset are normalised to UTC, like changelog times (epoch ms).
+  return s.length > 10 && !Number.isNaN(Date.parse(s)) ? new Date(Date.parse(s)).toISOString().slice(0, 10) : s.slice(0, 10);
+};
 export const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 export const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
 export const isDay = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
+const round = (n) => Math.round(n * 100) / 100;
 
-export const MEASURES = {
-  count: { label: 'Issue count', unit: 'issues' },
-  timeoriginalestimate: { label: 'Original estimate', unit: 'h' },
+// ---------- configuration ----------
+
+export const STORY_POINT_NAMES = ['Story point estimate', 'Story Points'];
+
+export const DEFAULT_CONFIG = {
+  scope: { type: 'issue', issueKey: '', includeSubtasks: true, filterJql: '', jql: '' },
+  measure: { type: 'count', fieldId: '' },
+  unestimated: 0,
+  doneStatuses: [],
+  lines: [],
+  start: '', end: '', target: '',
 };
 
-/** Value of one issue for the chosen measure: count -> 1, original estimate -> hours, number field -> its value. */
-export function measureValue(fields, measure) {
-  if (!measure || measure === 'count') return { value: 1, estimated: true };
-  const raw = fields?.[measure];
-  if (raw === null || raw === undefined || raw === '') return { value: 0, estimated: false };
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return { value: 0, estimated: false };
-  return { value: measure === 'timeoriginalestimate' ? n / 3600 : n, estimated: true };
+const str = (v) => (typeof v === 'string' ? v.trim() : '');
+const ids = (v) => (Array.isArray(v) ? [...new Set(v.map(String).filter(Boolean))] : []);
+
+/** Cleans a configuration coming from the UI or storage; returns { config, errors }. */
+export function normaliseConfig(raw = {}) {
+  const s = raw.scope || {};
+  const m = raw.measure || {};
+  const config = {
+    scope: {
+      type: s.type === 'jql' ? 'jql' : 'issue',
+      issueKey: str(s.issueKey).toUpperCase(),
+      includeSubtasks: s.includeSubtasks !== false,
+      filterJql: str(s.filterJql),
+      jql: str(s.jql),
+    },
+    measure: { type: ['count', 'storyPoints', 'field'].includes(m.type) ? m.type : 'count', fieldId: str(m.fieldId) },
+    unestimated: Number.isFinite(Number(raw.unestimated)) && raw.unestimated !== '' ? Number(raw.unestimated) : 0,
+    doneStatuses: ids(raw.doneStatuses),
+    lines: (Array.isArray(raw.lines) ? raw.lines : []).slice(0, MAX_LINES)
+      .map((l) => ({ name: str(l?.name), statuses: ids(l?.statuses) })),
+    start: isDay(raw.start) ? raw.start : '',
+    end: isDay(raw.end) ? raw.end : '',
+    target: isDay(raw.target) ? raw.target : '',
+  };
+  const errors = [];
+  if (config.scope.type === 'issue' && !/^[A-Z][A-Z0-9_]*-\d+$/.test(config.scope.issueKey)) errors.push('Scope: enter the key of the top issue, e.g. CCD-18.');
+  if (config.scope.type === 'jql' && !config.scope.jql) errors.push('Scope: enter a JQL query.');
+  if (config.measure.type === 'field' && !config.measure.fieldId) errors.push('Measure: choose a custom field.');
+  if (!config.doneStatuses.length) errors.push('Finished work: choose at least one status.');
+  config.lines.forEach((l, i) => {
+    if (!l.name) errors.push(`Line ${i + 1}: enter a name.`);
+    if (!l.statuses.length) errors.push(`Line ${i + 1}: choose at least one status.`);
+    if (['scope', 'done', 'ideal', 'forecast'].includes(l.name.toLowerCase())) errors.push(`Line ${i + 1}: "${l.name}" is a reserved name.`);
+  });
+  if (config.start && config.end && config.start >= config.end) errors.push('Dates: "From" must be before "To".');
+  return { config, errors };
 }
 
-/** Jira issue (search result) -> { key, created, done, value, estimated }. */
-export function toPoint(issue, measure) {
-  const f = issue.fields || {};
-  const isDone = f.status?.statusCategory?.key === 'done';
-  const done = isDone ? toDay(f.resolutiondate || f.statuscategorychangedate || f.updated || f.created) : null;
-  return { key: issue.key, created: toDay(f.created), done, ...measureValue(f, measure) };
+/** Field ids holding the measure: story points = every story point field on the site (company- and team-managed). */
+export function measureFieldIds(measure, fields) {
+  if (measure.type === 'storyPoints') return fields.filter((f) => STORY_POINT_NAMES.includes(f.name)).map((f) => f.id);
+  if (measure.type === 'field') return measure.fieldId ? [measure.fieldId] : [];
+  return [];
 }
 
-/** Axis step: daily up to 62 days, weekly up to ~1 year, else every 14 days. */
+/** Value of one issue: count -> 1; otherwise the first filled measure field; empty -> the configured unestimated value. */
+export function measureValue(fields, measure, fieldIds, unestimated = 0) {
+  if (measure.type === 'count') return { value: 1, estimated: true };
+  for (const id of fieldIds) {
+    const raw = fields?.[id];
+    if (raw === null || raw === undefined || raw === '') continue;
+    const n = Number(raw);
+    if (Number.isFinite(n)) return { value: id === 'timeoriginalestimate' ? n / 3600 : n, estimated: true };
+  }
+  return { value: unestimated, estimated: false };
+}
+
+/** Number fields usable as a custom measure, estimate-like names first. */
+export function numberFields(fields) {
+  const est = /story point|estimate|points|effort|size/i;
+  return fields
+    .filter((f) => f.schema?.type === 'number')
+    .map((f) => ({ id: f.id, name: f.name }))
+    .sort((a, b) => (est.test(b.name) - est.test(a.name)) || a.name.localeCompare(b.name));
+}
+
+/** Select options for statuses; duplicated names (team-managed projects) get the id appended. */
+export function statusOptions(statuses) {
+  const count = {};
+  statuses.forEach((s) => { count[s.name] = (count[s.name] || 0) + 1; });
+  return statuses
+    .map((s) => ({ value: String(s.id), label: count[s.name] > 1 ? `${s.name} (${s.id})` : s.name, category: s.statusCategory?.key }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export const defaultDoneStatuses = (statuses) => statuses.filter((s) => s.statusCategory?.key === 'done').map((s) => String(s.id));
+
+// ---------- status history ----------
+
+/**
+ * Status timeline of one issue: [{ day, status }] from creation, oldest first.
+ * histories = changelog entries ({ created, items: [{ fieldId|field: 'status', from, to }] }), any order.
+ */
+export function statusTimeline(created, currentStatus, histories = []) {
+  const changes = [];
+  for (const h of histories) {
+    for (const it of h.items || []) {
+      if ((it.fieldId || it.field) === 'status') changes.push({ at: typeof h.created === 'number' ? h.created : Date.parse(h.created), from: String(it.from), to: String(it.to) });
+    }
+  }
+  changes.sort((a, b) => a.at - b.at);
+  const first = changes.length ? changes[0].from : String(currentStatus);
+  const out = [{ day: toDay(created), status: first }];
+  for (const c of changes) {
+    const day = toDay(c.at);
+    if (out[out.length - 1].day === day) out[out.length - 1].status = c.to; // last change of the day wins
+    else out.push({ day, status: c.to });
+  }
+  return out;
+}
+
+/** Status at the end of `day` (null before creation). */
+export function statusAt(timeline, day) {
+  let s = null;
+  for (const t of timeline) {
+    if (t.day > day) break;
+    s = t.status;
+  }
+  return s;
+}
+
+// ---------- chart ----------
+
 export const stepFor = (span) => (span <= 62 ? 1 : span <= 371 ? 7 : 14);
 
 export function axis(start, end, step) {
@@ -44,13 +156,9 @@ export function axis(start, end, step) {
   return out;
 }
 
-const round = (n) => Math.round(n * 100) / 100;
-const sumUntil = (points, field, day) => round(points.reduce((s, p) => (p[field] && p[field] <= day ? s + p.value : s), 0));
-
 /**
- * Builds the chart.
- * opts: { start?, end?, target?, today } - start defaults to the earliest creation date (max MAX_DAYS before end).
- * Returns { start, end, target, series: [{ date, line, value }], summary }.
+ * points: [{ key, created, value, estimated, timeline }]
+ * opts: { doneStatuses, lines: [{ name, statuses }], start?, end?, target?, today }
  */
 export function buildBurnup(points, opts) {
   const today = opts.today;
@@ -61,33 +169,34 @@ export function buildBurnup(points, opts) {
   if (daysBetween(start, end) > MAX_DAYS) start = addDays(end, -MAX_DAYS);
   const target = isDay(opts.target) && opts.target > start ? opts.target : null;
 
+  const done = new Set((opts.doneStatuses || []).map(String));
+  const extra = (opts.lines || []).map((l) => ({ name: l.name, set: new Set(l.statuses.map(String)) }));
+  const scopeAt = (d) => round(points.reduce((s, p) => (p.created <= d ? s + p.value : s), 0));
+  const inSet = (set, d) => round(points.reduce((s, p) => (p.created <= d && set.has(statusAt(p.timeline, d)) ? s + p.value : s), 0));
+
   const span = daysBetween(start, end);
   const step = stepFor(span);
   const days = axis(start, end, step);
   const series = [];
   for (const d of days) {
-    series.push({ date: d, line: 'Scope', value: sumUntil(points, 'created', d) });
-    series.push({ date: d, line: 'Done', value: sumUntil(points, 'done', d) });
+    series.push({ date: d, line: 'Scope', value: scopeAt(d) });
+    for (const l of extra) series.push({ date: d, line: l.name, value: inSet(l.set, d) });
+    series.push({ date: d, line: 'Done', value: inSet(done, d) });
   }
 
-  const scope = sumUntil(points, 'created', end);
-  const done = sumUntil(points, 'done', end);
-  const scopeAtStart = sumUntil(points, 'created', start);
-  const doneAtStart = sumUntil(points, 'done', start);
-
-  // Velocity from the last 4 weeks of the window (or the whole window if shorter).
+  const scope = scopeAt(end);
+  const doneNow = inSet(done, end);
+  const doneAtStart = inSet(done, start);
   const window = Math.min(28, Math.max(span, 1));
-  const velocity = (done - sumUntil(points, 'done', addDays(end, -window))) / window; // per day
-  const remaining = round(Math.max(scope - done, 0));
+  const velocity = Math.max(0, (doneNow - inSet(done, addDays(end, -window))) / window);
+  const remaining = round(Math.max(scope - doneNow, 0));
   const forecast = remaining === 0 ? end : velocity > 0 ? addDays(end, Math.ceil(remaining / velocity)) : null;
 
-  // Future part of the axis: up to the target date and the forecast, at most one window length ahead.
   const horizon = [target, forecast].filter((d) => d && d > end).sort().pop();
   const limit = addDays(end, Math.max(span, 28));
   const future = horizon ? axis(end, horizon < limit ? horizon : limit, step).slice(1) : [];
 
   if (target) {
-    // Ideal line: from what was done at the start to the current scope on the target date.
     const total = daysBetween(start, target);
     for (const d of [...days, ...future]) {
       if (d > target) break;
@@ -96,20 +205,21 @@ export function buildBurnup(points, opts) {
     if (target > end && !future.includes(target) && target <= limit) series.push({ date: target, line: 'Ideal', value: scope });
   }
   if (forecast && forecast > end && remaining > 0) {
-    series.push({ date: end, line: 'Forecast', value: done });
-    for (const d of future) series.push({ date: d, line: 'Forecast', value: round(Math.min(scope, done + velocity * daysBetween(end, d))) });
+    series.push({ date: end, line: 'Forecast', value: doneNow });
+    for (const d of future) series.push({ date: d, line: 'Forecast', value: round(Math.min(scope, doneNow + velocity * daysBetween(end, d))) });
   }
 
-  const issues = points.length;
-  const unestimated = points.filter((p) => !p.estimated).length;
   return {
     start, end, target, step,
+    lines: ['Scope', ...extra.map((l) => l.name), 'Done', ...(target ? ['Ideal'] : []), ...(forecast && forecast > end && remaining > 0 ? ['Forecast'] : [])],
     series: series.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
     summary: {
-      issues, unestimated, scope, done, remaining,
-      percent: scope ? Math.round((done / scope) * 100) : 0,
-      scopeChange: round(scope - scopeAtStart),
-      doneInWindow: round(done - doneAtStart),
+      issues: points.length,
+      unestimated: points.filter((p) => !p.estimated).length,
+      scope, done: doneNow, remaining,
+      percent: scope ? Math.round((doneNow / scope) * 100) : 0,
+      scopeChange: round(scope - scopeAt(start)),
+      extra: extra.map((l) => ({ name: l.name, value: inSet(l.set, end) })),
       velocityPerWeek: round(velocity * 7),
       forecast,
       onTrack: target && forecast ? forecast <= target : null,
@@ -117,24 +227,52 @@ export function buildBurnup(points, opts) {
   };
 }
 
-/** Normalises a saved/entered configuration. */
-export function normaliseConfig(cfg = {}, defaultJql = '') {
-  const s = (v) => (typeof v === 'string' ? v.trim() : '');
+// ---------- scope ----------
+
+export const chunk = (arr, n) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
+export const keyList = (keys) => keys.map((k) => `"${k}"`).join(', ');
+
+/** JQL for the next level of the hierarchy below `keys`. */
+export const childrenJql = (keys, includeSubtasks) =>
+  `parent in (${keyList(keys)})${includeSubtasks ? '' : ' AND issuetype not in subTaskIssueTypes()'}`;
+
+// ---------- sharing (like Jira filters) ----------
+
+export const EMPTY_SHARE = { everyone: false, users: [], groups: [], projects: [] };
+
+export function normaliseShare(raw = {}) {
+  const list = (v, f) => (Array.isArray(v) ? v.map(f).filter((x) => x && x.id) : []);
   return {
-    jql: s(cfg.jql) || defaultJql,
-    measure: s(cfg.measure) || 'count',
-    start: isDay(cfg.start) ? cfg.start : '',
-    end: isDay(cfg.end) ? cfg.end : '',
-    target: isDay(cfg.target) ? cfg.target : '',
-    title: s(cfg.title),
+    everyone: raw.everyone === true,
+    users: list(raw.users, (u) => (typeof u === 'string' ? { id: u } : { id: str(u?.id) })),
+    groups: list(raw.groups, (g) => ({ id: str(g?.id), name: str(g?.name) })),
+    projects: list(raw.projects, (p) => ({ id: str(p?.id), key: str(p?.key), name: str(p?.name) })),
   };
 }
 
-/** Number custom/system fields usable as a measure, sorted with estimate-like fields first. */
-export function numberFields(fields) {
-  const est = /story point|estimate|points|effort|size/i;
-  return fields
-    .filter((f) => f.schema?.type === 'number' && f.id !== 'timeoriginalestimate' && f.searchable !== false)
-    .map((f) => ({ id: f.id, name: f.name }))
-    .sort((a, b) => (est.test(b.name) - est.test(a.name)) || a.name.localeCompare(b.name));
+/** viewer: { accountId, groupIds: Set, projectIds: Set (projects the viewer can browse among the shared ones) } */
+export function canView(burnup, viewer) {
+  if (!burnup || !viewer?.accountId) return false;
+  if (burnup.owner === viewer.accountId) return true;
+  const s = burnup.share || EMPTY_SHARE;
+  return s.everyone
+    || s.users.some((u) => u.id === viewer.accountId)
+    || s.groups.some((g) => viewer.groupIds?.has(g.id))
+    || s.projects.some((p) => viewer.projectIds?.has(p.id));
 }
+
+export const canEdit = (burnup, accountId) => Boolean(burnup && accountId && burnup.owner === accountId);
+
+export function shareSummary(share) {
+  const s = share || EMPTY_SHARE;
+  if (s.everyone) return 'Everyone';
+  const parts = [];
+  if (s.users.length) parts.push(`${s.users.length} user${s.users.length > 1 ? 's' : ''}`);
+  if (s.groups.length) parts.push(s.groups.map((g) => g.name || g.id).join(', '));
+  if (s.projects.length) parts.push(s.projects.map((p) => p.key || p.name || p.id).join(', '));
+  return parts.join('; ') || 'Private';
+}
+
+export const scopeSummary = (scope) => (scope.type === 'issue'
+  ? `Below ${scope.issueKey}${scope.includeSubtasks ? ' (with sub-tasks)' : ''}${scope.filterJql ? `, filter: ${scope.filterJql}` : ''}`
+  : scope.jql);

@@ -1,12 +1,19 @@
-# Burnup chart - uniwersalny wykres burnup dla dowolnego JQL (Story FRG-8).
-# Gadzet dashboardu (konfiguracja zapisana w gadzecie) i strona projektu (JQL domyslnie = projekt).
+# Burnup chart - uniwersalny wykres burnup (Story FRG-8).
+# Apps > Burnups: zapisane burnupy uzytkownika, udostepniane jak filtry (Forge storage); gadzet dashboardu pokazuje wybrany burnup.
 # Wdrazana przez platforme CI/CD (forge deploy): test -> development, uat -> staging, prod -> production.
 modules:
+  jira:globalPage:
+    - key: burnups
+      title: Burnups
+      resource: burnups
+      resolver:
+        function: resolver
+      render: native
+      layout: basic
   jira:dashboardGadget:
     - key: burnup-gadget
       title: Burnup chart
-      description: Scope and completed work over time for any JQL, with ideal line and
-        forecast.
+      description: Shows a saved burnup (Apps > Burnups) - scope, done and status lines with ideal line and forecast.
       thumbnail: resource:icons;burnup.svg
       resource: gadget
       resolver:
@@ -15,30 +22,24 @@ modules:
       edit:
         resource: gadget-edit
         render: native
-  jira:projectPage:
-    - key: burnup-page
-      title: Burnup chart
-      resource: page
-      resolver:
-        function: resolver
-      render: native
-      layout: basic
   function:
     - key: resolver
       handler: index.handler
 resources:
+  - key: burnups
+    path: src/frontend/burnups.jsx
   - key: gadget
     path: src/frontend/gadget.jsx
   - key: gadget-edit
     path: src/frontend/gadget-edit.jsx
   - key: icons
     path: icons
-  - key: page
-    path: src/frontend/page.jsx
 app:
+  id: ari:cloud:ecosystem::app/c928befb-57e7-4e4c-b233-4dd417d00a50
   runtime:
     name: nodejs22.x
-  id: ari:cloud:ecosystem::app/c928befb-57e7-4e4c-b233-4dd417d00a50
 permissions:
   scopes:
     - read:jira-work
+    - read:jira-user
+    - storage:app

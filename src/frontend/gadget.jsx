@@ -2,19 +2,19 @@ import React from 'react';
 import ForgeReconciler, { SectionMessage, Text, useProductContext } from '@forge/react';
 import { BurnupChart } from './components';
 
-// Dashboard gadget: configuration saved by Jira for this gadget instance (gadget-edit.jsx).
+// Dashboard gadget: shows one saved burnup (chosen in gadget-edit.jsx); computed for the viewer.
 const App = () => {
   const context = useProductContext();
   if (!context) return null;
-  const config = context.extension?.gadgetConfiguration || {};
-  if (!config.jql) {
+  const { burnupId, name } = context.extension?.gadgetConfiguration || {};
+  if (!burnupId) {
     return (
-      <SectionMessage appearance="information" title="Configure the burnup">
-        <Text>Open the gadget menu and choose Edit to enter the JQL and measure.</Text>
+      <SectionMessage appearance="information" title="Choose a burnup">
+        <Text>Open the gadget menu, choose Edit and pick one of your burnups or one shared with you (Apps &gt; Burnups).</Text>
       </SectionMessage>
     );
   }
-  return <BurnupChart config={config} compact />;
+  return <BurnupChart id={burnupId} title={name} compact />;
 };
 
 ForgeReconciler.render(<React.StrictMode><App /></React.StrictMode>);

@@ -1,14 +1,19 @@
 import Resolver from '@forge/resolver';
-import api, { route } from '@forge/api';
-import { MEASURES, buildBurnup, normaliseConfig, numberFields, toPoint } from './lib/burnup';
+import api, { assumeTrustedRoute, route } from '@forge/api';
+import { kvs, WhereConditions } from '@forge/kvs';
+import {
+  EMPTY_SHARE, buildBurnup, canEdit, canView, childrenJql, chunk, defaultDoneStatuses, keyList, measureFieldIds, measureValue,
+  normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary, statusOptions, statusTimeline, toDay,
+} from './lib/burnup';
 
-const PAGE = 1000;
-const MAX_ISSUES = 20000;
+const PREFIX = 'burnup:';
+const MAX_ISSUES = 5000;
+const MAX_DEPTH = 6;
 const TIME_BUDGET_MS = 20000;
 
 const resolver = new Resolver();
 
-// All Jira calls as the viewer: the chart only counts issues the viewer may see.
+// Jira calls as the viewer: a burnup only counts issues the viewer may see, also when it is shared.
 async function jira(method, path, body) {
   const res = await api.asUser().requestJira(path, {
     method,
@@ -24,60 +29,239 @@ async function jira(method, path, body) {
   return data;
 }
 
-async function measures() {
-  const fields = await jira('GET', route`/rest/api/3/field`);
-  return [
-    { value: 'count', label: MEASURES.count.label },
-    { value: 'timeoriginalestimate', label: `${MEASURES.timeoriginalestimate.label} (hours)` },
-    ...numberFields(fields).map((f) => ({ value: f.id, label: f.name })),
-  ];
+const fail = (e) => ({ error: String(e?.message || e) });
+
+// ---------- storage ----------
+
+async function allBurnups() {
+  const out = [];
+  let cursor;
+  do {
+    let q = kvs.query().where('key', WhereConditions.beginsWith(PREFIX)).limit(100);
+    if (cursor) q = q.cursor(cursor);
+    const page = await q.getMany();
+    out.push(...page.results.map((r) => r.value));
+    cursor = page.nextCursor;
+  } while (cursor);
+  return out;
+}
+
+/** Who is looking: groups and, among the projects burnups are shared with, those the viewer can browse. */
+async function viewerOf(accountId, burnups) {
+  const me = await jira('GET', route`/rest/api/3/myself?expand=groups`);
+  const groupIds = new Set((me.groups?.items || []).map((g) => g.groupId));
+  const shared = [...new Set(burnups.flatMap((b) => (b.share?.projects || []).map((p) => p.id)))];
+  const projectIds = new Set();
+  for (const part of chunk(shared.filter((id) => /^\d+$/.test(id)), 50)) {
+    // Only numeric ids reach the query string (validated above); project/search returns projects the viewer can browse.
+    const r = await jira('GET', assumeTrustedRoute(`/rest/api/3/project/search?maxResults=50&${part.map((id) => `id=${id}`).join('&')}`));
+    (r.values || []).forEach((p) => projectIds.add(String(p.id)));
+  }
+  return { accountId, groupIds, projectIds };
+}
+
+async function loadVisible(id, accountId) {
+  const b = await kvs.get(`${PREFIX}${id}`);
+  if (!b) throw new Error('This burnup no longer exists.');
+  if (!canView(b, await viewerOf(accountId, [b]))) throw new Error('This burnup is not shared with you.');
+  return b;
+}
+
+const view = (b, accountId) => ({
+  id: b.id, name: b.name, owner: b.owner, updated: b.updated, config: b.config, share: b.share || EMPTY_SHARE,
+  scope: scopeSummary(b.config.scope), sharedWith: shareSummary(b.share), editable: canEdit(b, accountId),
+});
+
+const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+// ---------- metadata for the editor ----------
+
+resolver.define('getMeta', async () => {
+  try {
+    const [statuses, fields] = await Promise.all([jira('GET', route`/rest/api/3/status`), jira('GET', route`/rest/api/3/field`)]);
+    const storyPoints = fields.filter((f) => ['Story point estimate', 'Story Points'].includes(f.name)).map((f) => f.name);
+    return { statuses: statusOptions(statuses), defaultDone: defaultDoneStatuses(statuses), fields: numberFields(fields), storyPoints };
+  } catch (e) { return fail(e); }
+});
+
+resolver.define('searchGroups', async ({ payload }) => {
+  try {
+    const r = await jira('GET', route`/rest/api/3/groups/picker?query=${payload?.query || ''}&maxResults=50`);
+    return { groups: (r.groups || []).map((g) => ({ id: g.groupId, name: g.name })) };
+  } catch (e) { return fail(e); }
+});
+
+resolver.define('searchProjects', async ({ payload }) => {
+  try {
+    const r = await jira('GET', route`/rest/api/3/project/search?query=${payload?.query || ''}&maxResults=50`);
+    return { projects: (r.values || []).map((p) => ({ id: String(p.id), key: p.key, name: p.name })) };
+  } catch (e) { return fail(e); }
+});
+
+// ---------- burnups ----------
+
+resolver.define('listBurnups', async ({ context }) => {
+  try {
+    const all = await allBurnups();
+    const viewer = await viewerOf(context.accountId, all);
+    const visible = all.filter((b) => canView(b, viewer)).sort((a, b) => a.name.localeCompare(b.name));
+    return {
+      mine: visible.filter((b) => b.owner === context.accountId).map((b) => view(b, context.accountId)),
+      shared: visible.filter((b) => b.owner !== context.accountId).map((b) => view(b, context.accountId)),
+    };
+  } catch (e) { return fail(e); }
+});
+
+resolver.define('getBurnup', async ({ payload, context }) => {
+  try { return { burnup: view(await loadVisible(payload.id, context.accountId), context.accountId) }; } catch (e) { return fail(e); }
+});
+
+resolver.define('saveBurnup', async ({ payload, context }) => {
+  try {
+    const name = String(payload?.name || '').trim();
+    const { config, errors } = normaliseConfig(payload?.config);
+    if (!name) errors.unshift('Enter a name.');
+    if (errors.length) return { errors };
+    let b;
+    if (payload.id) {
+      b = await kvs.get(`${PREFIX}${payload.id}`);
+      if (!canEdit(b, context.accountId)) return { errors: ['Only the owner can change this burnup. Use Copy to make your own.'] };
+    } else {
+      b = { id: newId(), owner: context.accountId, share: EMPTY_SHARE, created: new Date().toISOString() };
+    }
+    b = { ...b, name, config, updated: new Date().toISOString() };
+    await kvs.set(`${PREFIX}${b.id}`, b);
+    return { burnup: view(b, context.accountId) };
+  } catch (e) { return fail(e); }
+});
+
+resolver.define('shareBurnup', async ({ payload, context }) => {
+  try {
+    const b = await kvs.get(`${PREFIX}${payload.id}`);
+    if (!canEdit(b, context.accountId)) return { error: 'Only the owner can share this burnup.' };
+    const next = { ...b, share: normaliseShare(payload.share), updated: new Date().toISOString() };
+    await kvs.set(`${PREFIX}${b.id}`, next);
+    return { burnup: view(next, context.accountId) };
+  } catch (e) { return fail(e); }
+});
+
+resolver.define('copyBurnup', async ({ payload, context }) => {
+  try {
+    const src = await loadVisible(payload.id, context.accountId);
+    const b = { id: newId(), owner: context.accountId, share: EMPTY_SHARE, name: `Copy of ${src.name}`, config: src.config,
+      created: new Date().toISOString(), updated: new Date().toISOString() };
+    await kvs.set(`${PREFIX}${b.id}`, b);
+    return { burnup: view(b, context.accountId) };
+  } catch (e) { return fail(e); }
+});
+
+resolver.define('deleteBurnup', async ({ payload, context }) => {
+  try {
+    const b = await kvs.get(`${PREFIX}${payload.id}`);
+    if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete this burnup.' };
+    await kvs.delete(`${PREFIX}${b.id}`);
+    return { ok: true };
+  } catch (e) { return fail(e); }
+});
+
+// ---------- chart data ----------
+
+async function search(jql, fields, budget) {
+  const issues = [];
+  let nextPageToken;
+  do {
+    const page = await jira('POST', route`/rest/api/3/search/jql`, { jql, fields, maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
+    issues.push(...(page.issues || []));
+    nextPageToken = page.nextPageToken;
+    if (issues.length >= MAX_ISSUES || budget()) return { issues, truncated: Boolean(nextPageToken) };
+  } while (nextPageToken);
+  return { issues, truncated: false };
 }
 
 async function validate(jql) {
   const p = await jira('POST', route`/rest/api/3/jql/parse?validation=strict`, { queries: [jql] });
   const errors = p.queries?.[0]?.errors || [];
-  return errors.length ? errors.join('; ') : null;
+  if (errors.length) throw new Error(`JQL: ${errors.join('; ')}`);
 }
 
-async function search(jql, measure) {
-  const fields = ['created', 'resolutiondate', 'statuscategorychangedate', 'updated', 'status'];
-  if (measure !== 'count') fields.push(measure);
-  const issues = [];
+/** Issues in scope: everything below the top issue (level by level), or a JQL query; optional extra filter. */
+async function scopeIssues(scope, fields, budget) {
+  if (scope.type === 'jql') {
+    await validate(scope.jql);
+    return search(scope.jql, fields, budget);
+  }
+  const top = await jira('GET', route`/rest/api/3/issue/${scope.issueKey}?fields=summary`).catch(() => null);
+  if (!top) throw new Error(`Issue ${scope.issueKey} does not exist or you cannot see it.`);
+  if (scope.filterJql) await validate(scope.filterJql);
+  const found = new Map();
+  let level = [scope.issueKey];
+  let truncated = false;
+  for (let depth = 0; depth < MAX_DEPTH && level.length && !truncated; depth += 1) {
+    const next = [];
+    for (const part of chunk(level, 50)) {
+      const r = await search(childrenJql(part, scope.includeSubtasks), fields, budget);
+      truncated = truncated || r.truncated;
+      for (const i of r.issues) if (!found.has(i.key)) { found.set(i.key, i); next.push(i.key); }
+      if (found.size >= MAX_ISSUES || budget()) { truncated = true; break; }
+    }
+    level = next;
+  }
+  let issues = [...found.values()];
+  if (scope.filterJql && issues.length) {
+    const keep = new Set();
+    for (const part of chunk(issues.map((i) => i.key), 100)) {
+      const r = await search(`key in (${keyList(part)}) AND (${scope.filterJql})`, ['key'], budget);
+      r.issues.forEach((i) => keep.add(i.key));
+    }
+    issues = issues.filter((i) => keep.has(i.key));
+  }
+  return { issues, truncated };
+}
+
+async function statusHistories(issues) {
+  const byId = new Map();
+  for (const part of chunk(issues.map((i) => i.id), 1000)) {
+    let nextPageToken;
+    do {
+      const r = await jira('POST', route`/rest/api/3/changelog/bulkfetch`, {
+        issueIdsOrKeys: part, fieldIds: ['status'], maxResults: 10000, ...(nextPageToken ? { nextPageToken } : {}),
+      });
+      for (const l of r.issueChangeLogs || []) byId.set(String(l.issueId), [...(byId.get(String(l.issueId)) || []), ...(l.changeHistories || [])]);
+      nextPageToken = r.nextPageToken;
+    } while (nextPageToken);
+  }
+  return byId;
+}
+
+async function compute(config) {
   const started = Date.now();
-  let nextPageToken;
-  do {
-    const page = await jira('POST', route`/rest/api/3/search/jql`, { jql, fields, maxResults: PAGE, ...(nextPageToken ? { nextPageToken } : {}) });
-    issues.push(...(page.issues || []));
-    nextPageToken = page.nextPageToken;
-    if (issues.length >= MAX_ISSUES || Date.now() - started > TIME_BUDGET_MS) return { issues, truncated: Boolean(nextPageToken) };
-  } while (nextPageToken);
-  return { issues, truncated: false };
+  const budget = () => Date.now() - started > TIME_BUDGET_MS;
+  const allFields = await jira('GET', route`/rest/api/3/field`);
+  const fieldIds = measureFieldIds(config.measure, allFields);
+  if (config.measure.type === 'storyPoints' && !fieldIds.length) throw new Error('No story point field on this site - use a custom field.');
+  const { issues, truncated } = await scopeIssues(config.scope, ['created', 'status', ...fieldIds], budget);
+  const histories = issues.length ? await statusHistories(issues) : new Map();
+  const points = issues.map((i) => ({
+    key: i.key,
+    created: toDay(i.fields.created),
+    timeline: statusTimeline(i.fields.created, i.fields.status?.id, histories.get(String(i.id))),
+    ...measureValue(i.fields, config.measure, fieldIds, config.unestimated),
+  }));
+  const chart = buildBurnup(points, { ...config, today: new Date().toISOString().slice(0, 10) });
+  const label = config.measure.type === 'count' ? 'Issue count'
+    : config.measure.type === 'storyPoints' ? 'Story points'
+      : allFields.find((f) => f.id === config.measure.fieldId)?.name || config.measure.fieldId;
+  return { ...chart, measureLabel: label, truncated };
 }
 
-resolver.define('getMeasures', async () => {
+/** Chart for a saved burnup (by id) or for an unsaved configuration (preview in the editor). */
+resolver.define('computeBurnup', async ({ payload, context }) => {
   try {
-    return { measures: await measures() };
-  } catch (e) {
-    return { measures: [{ value: 'count', label: MEASURES.count.label }], error: String(e.message || e) };
-  }
-});
-
-resolver.define('getBurnup', async ({ payload, context }) => {
-  const project = context.extension?.project?.key;
-  const cfg = normaliseConfig(payload?.config, project ? `project = "${project}"` : '');
-  if (!cfg.jql) return { error: 'Enter a JQL query that selects the work to track.' };
-  try {
-    const invalid = await validate(cfg.jql);
-    if (invalid) return { error: `JQL: ${invalid}` };
-    const { issues, truncated } = await search(cfg.jql, cfg.measure);
-    const today = new Date().toISOString().slice(0, 10);
-    const chart = buildBurnup(issues.map((i) => toPoint(i, cfg.measure)), { ...cfg, today });
-    const all = await measures().catch(() => []);
-    const label = all.find((m) => m.value === cfg.measure)?.label || cfg.measure;
-    return { config: cfg, measureLabel: label, unit: cfg.measure === 'count' ? 'issues' : cfg.measure === 'timeoriginalestimate' ? 'h' : '', truncated, ...chart };
-  } catch (e) {
-    return { error: String(e.message || e) };
-  }
+    const cfg = payload?.id ? (await loadVisible(payload.id, context.accountId)).config : payload?.config;
+    const { config, errors } = normaliseConfig(cfg);
+    if (errors.length) return { error: errors.join(' ') };
+    return await compute(config);
+  } catch (e) { return fail(e); }
 });
 
 export const handler = resolver.getDefinitions();

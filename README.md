@@ -2,21 +2,25 @@
 
 Aplikacja **Atlassian Forge** zespolu **FRG**, budowana i wydawana przez platforme CI/CD (Story FRG-8).
 
-**Burnup chart** - uniwersalny wykres burnup dla dowolnego zakresu pracy wybranego przez JQL
-(wersja, Epic, sprint, Release, filtr, kilka projektow naraz).
+**Burnup chart** - burnupy zapisywane i udostepniane jak filtry Jira.
 
-- **Gadzet dashboardu** Jira: konfiguracja (tytul, JQL, miara, daty) zapisana w gadzecie - mozna dodac wiele gadzetow
-- **Strona projektu** (pasek boczny): JQL domyslnie = biezacy projekt, ustawienia tylko na czas ogladania
-- **Miara**: liczba zadan, Original estimate (godziny) albo dowolne pole liczbowe (np. Story point estimate)
-- **Linie**: Scope, Done, Ideal (do daty docelowej), Forecast (tempo z ostatnich 4 tygodni)
-- **Podsumowanie**: zrobione / zakres, pozostalo, zmiana zakresu w oknie, tempo na tydzien, prognoza, On track / Behind target
+- **Apps > Burnups** (`jira:globalPage`): "My burnups" i "Shared with me"; tworzenie, edycja, podglad, kopia, usuwanie
+- **Udostepnianie**: prywatny (domyslnie), uzytkownicy, grupy, projekty (kto moze przegladac projekt), wszyscy.
+  Zmieniac i usuwac moze tylko wlasciciel; inni moga skopiowac. Dane zawsze `asUser` - kazdy widzi tylko swoje zadania
+- **Zakres**: wszystko pod wskazanym zadaniem (Epic, Initiative...) poziom po poziomie, opcjonalnie z sub-taskami
+  i dodatkowym filtrem JQL; albo dowolny JQL
+- **Miara**: liczba zadan, Story points (pierwsze wypelnione z "Story point estimate" / "Story Points") albo pole liczbowe;
+  wartosc dla zadan bez estymacji do ustawienia (np. 1)
+- **Linie**: Scope; Done = wybrane statusy zakonczenia; dodatkowe linie z zestawow statusow (np. "Delivered" =
+  Ready for UAT Deployment, In UAT Test, Ready for PROD, Done); Ideal (do daty docelowej); Forecast (tempo Done z 4 tygodni)
+- **Gadzet dashboardu**: pokazuje wybrany zapisany burnup
 
 Jak liczone (`src/lib/burnup.js`):
-- Scope(t) = zadania utworzone do dnia t; Done(t) = zadania zakonczone do dnia t
-  (data rozwiazania, a gdy jej brak - zmiana kategorii statusu na Done); otwarte ponownie = niezakonczone
-- wartosci miary sa biezace (wyszukiwanie Jira nie zwraca historii estymacji); zadania usuniete z zakresu nie sa widoczne wstecz
-- os: co dzien do 62 dni, co tydzien do roku, dalej co 14 dni; okno maks. 2 lata
-- zapytania `asUser` - kazdy widzi tylko zadania, do ktorych ma dostep; jedyny scope: `read:jira-work`
+- status zadania w kazdym dniu z historii zmian (`/changelog/bulkfetch`, pole status) - linia = zadania, ktorych status
+  w danym dniu nalezy do zestawu; ponowne otwarcie zdejmuje zadanie z Done
+- Scope(t) = zadania utworzone do dnia t; wartosci miary sa biezace; zadania wyjete z zakresu nie sa widoczne wstecz
+- os: co dzien do 62 dni, co tydzien do roku, dalej co 14 dni; okno maks. 2 lata; limit 5000 zadan / 20 s
+- burnupy w Forge storage (`burnup:<id>`); scopes: `read:jira-work`, `read:jira-user`, `storage:app`
 
 Srodowiska: TEST -> Forge `development`, UAT -> `staging`, PROD -> `production`; wszystkie na jednej stronie Jira.
 Testy logiki: `npm test` (node --test).
