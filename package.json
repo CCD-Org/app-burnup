@@ -5,6 +5,7 @@
   "description": "Forge: uniwersalny wykres burnup dla dowolnego JQL (zapisane i udostepniane burnupy, linie statusow, gadzet dashboardu)",
   "scripts": {
     "build": "node scripts/build-chart.mjs",
+    "prepare": "node scripts/build-chart.mjs",
     "test": "node --test"
   },
   "dependencies": {
