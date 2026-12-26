@@ -1,5 +1,6 @@
 # Burnup chart - uniwersalny wykres burnup (Story FRG-8).
 # Apps > Burnups: zapisane burnupy uzytkownika, udostepniane jak filtry (Forge storage); gadzet dashboardu pokazuje wybrany burnup.
+# Wykres: statyczna aplikacja w <Frame> (static/chart, budowana przez npm run build).
 # Wdrazana przez platforme CI/CD (forge deploy): test -> development, uat -> staging, prod -> production.
 modules:
   jira:globalPage:
@@ -34,6 +35,8 @@ resources:
     path: src/frontend/gadget-edit.jsx
   - key: icons
     path: icons
+  - key: chart
+    path: static/chart/build
 app:
   id: ari:cloud:ecosystem::app/c928befb-57e7-4e4c-b233-4dd417d00a50
   runtime:

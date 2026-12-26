@@ -14,6 +14,9 @@ Aplikacja **Atlassian Forge** zespolu **FRG**, budowana i wydawana przez platfor
 - **Linie**: Scope; Done = wybrane statusy zakonczenia; dodatkowe linie z zestawow statusow (np. "Delivered" =
   Ready for UAT Deployment, In UAT Test, Ready for PROD, Done); Ideal (do daty docelowej); Forecast (tempo Done z 4 tygodni)
 - **Gadzet dashboardu**: pokazuje wybrany zapisany burnup
+- **Wykres** w stylu raportow wersji Jira: linie schodkowe, wypelnione pole Done, przerywane Ideal i Forecast, znaczniki Today / Target,
+  tooltip; kolory i tryb ciemny z tokenow Atlassian. Statyczna aplikacja w `<Frame>` (`static/chart`), budowana `npm run build`
+  (esbuild, w CI i przy deploy platformy); widok tabeli z danymi
 
 Jak liczone (`src/lib/burnup.js`):
 - status zadania w kazdym dniu z historii zmian (`/changelog/bulkfetch`, pole status) - linia = zadania, ktorych status

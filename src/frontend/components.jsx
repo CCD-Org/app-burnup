@@ -1,23 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, Checkbox, DatePicker, Heading, Inline, Label, LineChart, Lozenge, RadioGroup, SectionMessage, Select, Spinner, Stack, Text,
-  TextArea, Textfield, Tooltip, UserPicker, xcss,
+  Box, Button, Checkbox, DatePicker, DynamicTable, Frame, Heading, Inline, Label, Lozenge, ProgressBar, RadioGroup, SectionMessage, Select,
+  Spinner, Stack, Text, TextArea, Textfield, Tooltip, UserPicker, useProductContext, xcss,
 } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import { events, invoke } from '@forge/bridge';
 
-// Fixed colours: base lines by name, extra status lines by their position (never by rank of value).
-const BASE = { Scope: '#1D7AFC', Done: '#22A06B', Ideal: '#8590A2', Forecast: '#E56910' };
-const EXTRA = ['#8270DB', '#2898BD', '#CD519D', '#B38600', '#C9372C', '#626F86'];
-const palette = (lines) => {
-  let i = 0;
-  return lines.map((name) => ({ key: name, value: BASE[name] || EXTRA[(i++) % EXTRA.length] }));
-};
-
-const CARD = xcss({ borderColor: 'color.border', borderStyle: 'solid', borderWidth: 'border.width', borderRadius: 'border.radius', padding: 'space.150' });
-const STAT = xcss({ borderColor: 'color.border', borderStyle: 'solid', borderWidth: 'border.width', borderRadius: 'border.radius', padding: 'space.100' });
+// Form sections in the Jira style: a heading and fields, no boxes.
+const CARD = xcss({ paddingBlock: 'space.100' });
 const WIDE = xcss({ minWidth: '320px' });
+const FIGURE = xcss({ minWidth: '120px' });
 
 const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const niceDate = (d) => (d ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : '');
 
 export const call = (name, payload) => invoke(name, payload).catch((e) => ({ error: String(e?.message || e) }));
 
@@ -25,63 +20,95 @@ export const Errors = ({ title = 'Burnup', errors }) => (errors && errors.length
   ? <SectionMessage appearance="error" title={title}>{errors.map((e) => <Text key={e}>{e}</Text>)}</SectionMessage>
   : null);
 
-const Stat = ({ label, value, hint }) => {
-  const box = (
-    <Box xcss={STAT}>
+/** Key figure in the style of the Jira release page: small subtle label above a larger value. */
+const Figure = ({ label, value, hint }) => {
+  const body = (
+    <Box xcss={FIGURE}>
       <Stack space="space.050">
         <Text size="small" color="color.text.subtle">{label}</Text>
-        <Text weight="bold">{value}</Text>
+        <Heading size="small" as="span">{value}</Heading>
       </Stack>
     </Box>
   );
-  return hint ? <Tooltip content={hint}>{box}</Tooltip> : box;
+  return hint ? <Tooltip content={hint}>{body}</Tooltip> : body;
 };
 
 // ---------- chart ----------
 
+/** Sends the computed chart to the Frame app (static/chart) - on load and whenever the Frame says it is ready. */
+const useChartFrame = (payload) => {
+  const context = useProductContext();
+  const localId = context?.localId;
+  useEffect(() => {
+    if (!payload || !context) return undefined;
+    const send = () => events.emit('burnup-chart:data', { localId, data: payload });
+    const sub = events.on('burnup-chart:ready', (msg) => { if (!msg?.localId || !localId || msg.localId === localId) send(); });
+    send();
+    return () => { sub.then((s) => s.unsubscribe()); };
+  }, [payload, localId]);
+};
+
+const DataTable = ({ data }) => {
+  const dates = [...new Set(data.series.map((p) => p.date))].sort();
+  const value = (line, date) => data.series.find((p) => p.line === line && p.date === date)?.value;
+  return (
+    <DynamicTable
+      head={{ cells: [{ key: 'date', content: 'Date' }, ...data.lines.map((l) => ({ key: l, content: l }))] }}
+      rows={dates.map((d) => ({ key: d, cells: [{ key: 'date', content: niceDate(d) }, ...data.lines.map((l) => ({ key: l, content: value(l, d) === undefined ? '' : fmt(value(l, d)) }))] }))}
+      rowsPerPage={15}
+    />
+  );
+};
+
 /** Chart of a saved burnup (id) or of an unsaved configuration (config). */
-export const BurnupChart = ({ id, config, title, compact = false }) => {
+export const BurnupChart = ({ id, config, compact = false }) => {
   const [data, setData] = useState(null);
+  const [table, setTable] = useState(false);
   const dep = id || JSON.stringify(config);
   useEffect(() => {
     setData(null);
     call('computeBurnup', id ? { id } : { config }).then(setData);
   }, [dep]);
+  const ok = data && !data.error && data.summary?.issues > 0;
+  const payload = useMemo(() => (ok ? { ...data, compact } : null), [data, compact]);
+  useChartFrame(payload);
 
   if (!data) return <Spinner label="Loading issues and status history" />;
   if (data.error) return <Errors errors={[data.error]} />;
   const s = data.summary;
   if (!s.issues) return <SectionMessage appearance="information" title="No issues"><Text>The scope has no issues you can see.</Text></SectionMessage>;
-  const forecast = s.remaining === 0 ? 'complete' : s.forecast || 'no progress in 4 weeks';
+  const forecast = s.remaining === 0 ? 'Complete' : s.forecast ? niceDate(s.forecast) : 'No progress';
   return (
     <Stack space="space.200">
-      <Inline space="space.100" shouldWrap alignBlock="center">
-        <Stat label="Done / scope" value={`${fmt(s.done)} / ${fmt(s.scope)} (${s.percent}%)`} />
-        {s.extra.map((l) => <Stat key={l.name} label={l.name} value={fmt(l.value)} />)}
-        <Stat label="Remaining" value={fmt(s.remaining)} />
-        <Stat label="Scope change" value={`${s.scopeChange >= 0 ? '+' : ''}${fmt(s.scopeChange)}`} hint={`Since ${data.start}`} />
-        <Stat label="Velocity / week" value={fmt(s.velocityPerWeek)} hint="Done line, average of the last 4 weeks" />
-        <Stat label="Forecast" value={forecast} hint="At the current velocity" />
-        {data.target && s.onTrack !== null && (
-          <Lozenge appearance={s.onTrack ? 'success' : 'removed'} isBold>{s.onTrack ? 'On track' : 'Behind target'}</Lozenge>
-        )}
+      <Stack space="space.075">
+        <Inline space="space.100" alignBlock="center" spread="space-between">
+          <Text>{`${fmt(s.done)} of ${fmt(s.scope)} ${data.measureLabel === 'Issue count' ? 'issues' : data.measureLabel.toLowerCase()} done`}</Text>
+          {data.target && s.onTrack !== null && (
+            <Lozenge appearance={s.onTrack ? 'success' : 'removed'} isBold>{s.onTrack ? 'On track' : 'Behind target'}</Lozenge>
+          )}
+        </Inline>
+        <ProgressBar value={s.scope ? s.done / s.scope : 0} appearance={s.remaining === 0 ? 'success' : 'default'} ariaLabel="Done of scope" />
+      </Stack>
+      {!compact && (
+        <Inline space="space.300" shouldWrap>
+          <Figure label="Done" value={`${s.percent}%`} />
+          <Figure label="Remaining" value={fmt(s.remaining)} />
+          {s.extra.map((l) => <Figure key={l.name} label={l.name} value={fmt(l.value)} />)}
+          <Figure label="Scope change" value={`${s.scopeChange >= 0 ? '+' : ''}${fmt(s.scopeChange)}`} hint={`Since ${niceDate(data.start)}`} />
+          <Figure label="Velocity / week" value={fmt(s.velocityPerWeek)} hint="Done line, average of the last 4 weeks" />
+          <Figure label="Predicted" value={forecast} hint="At the current velocity" />
+          {data.target && <Figure label="Target" value={niceDate(data.target)} />}
+        </Inline>
+      )}
+      {table ? <DataTable data={data} /> : <Frame resource="chart" />}
+      <Inline space="space.100" alignBlock="center" spread="space-between">
+        <Text size="small" color="color.text.subtlest">
+          {`${data.measureLabel}. ${s.issues} issues; status lines from each issue's history, Scope from creation date; estimates are current values.`
+            + (s.unestimated ? ` ${s.unestimated} without estimate use the default value.` : '')
+            + (data.truncated ? ' Not all issues were loaded - narrow the scope.' : '')}
+        </Text>
+        <Button appearance="subtle" spacing="compact" onClick={() => setTable(!table)}>{table ? 'View as chart' : 'View as table'}</Button>
       </Inline>
-      <LineChart
-        data={data.series}
-        xAccessor="date"
-        yAccessor="value"
-        colorAccessor="line"
-        colorPalette={palette(data.lines)}
-        height={compact ? 300 : 420}
-        title={title || `Burnup - ${data.measureLabel}`}
-        subtitle={`${data.measureLabel}, ${data.start} - ${data.end}${data.target ? `, target ${data.target}` : ''}`}
-      />
-      <Text size="small" color="color.text.subtle">
-        {`${s.issues} issues. Status lines use each issue's status history; an issue enters Scope on its creation date. `
-          + 'Estimates are current values; issues moved out of the scope are not shown in the past.'
-          + (s.unestimated ? ` ${s.unestimated} issues have no estimate and use the default value.` : '')
-          + (data.truncated ? ' Not all issues were loaded - narrow the scope.' : '')}
-      </Text>
     </Stack>
   );
 };
@@ -154,7 +181,7 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
 
       <Box xcss={CARD}>
         <Stack space="space.150">
-          <Heading as="h4">Scope</Heading>
+          <Heading size="small" as="h3">Scope</Heading>
           <RadioGroup name="scope-type" options={SCOPE_TYPES} value={cfg.scope.type} onChange={(e) => setScope({ type: e.target.value })} />
           {cfg.scope.type === 'issue' ? (
             <Stack space="space.100">
@@ -178,7 +205,7 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
 
       <Box xcss={CARD}>
         <Stack space="space.150">
-          <Heading as="h4">Measure</Heading>
+          <Heading size="small" as="h3">Measure</Heading>
           <RadioGroup name="measure" options={MEASURES} value={cfg.measure.type} onChange={(e) => setMeasure({ type: e.target.value })} />
           {cfg.measure.type === 'storyPoints' && (
             <Text size="small" color="color.text.subtle">{meta.storyPoints.length ? `Uses ${meta.storyPoints.join(' or ')} (first filled value).` : 'This site has no story point field - choose a custom field.'}</Text>
@@ -200,10 +227,10 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
 
       <Box xcss={CARD}>
         <Stack space="space.150">
-          <Heading as="h4">Finished work (Done line)</Heading>
+          <Heading size="small" as="h3">Finished work (Done line)</Heading>
           <Select inputId="b-done" isMulti options={meta.statuses} value={pick(meta.statuses, cfg.doneStatuses)}
             onChange={(sel) => set({ doneStatuses: values(sel) })} placeholder="Statuses that count as finished" />
-          <Heading as="h4">Additional lines</Heading>
+          <Heading size="small" as="h3">Additional lines</Heading>
           <Text size="small" color="color.text.subtle">Each line counts the issues whose status on that day is one of the chosen statuses, e.g. "Delivered" = Ready for UAT Deployment, In UAT Test, Ready for PROD, Done.</Text>
           {cfg.lines.map((l, i) => (
             <Inline key={`line-${i}`} space="space.100" alignBlock="start" shouldWrap>
@@ -221,7 +248,7 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
 
       <Box xcss={CARD}>
         <Stack space="space.150">
-          <Heading as="h4">Period</Heading>
+          <Heading size="small" as="h3">Period</Heading>
           <Inline space="space.200" shouldWrap>
             <Stack space="space.050"><Label labelFor="b-start">From</Label><DatePicker id="b-start" value={cfg.start || undefined} placeholder="first issue" onChange={(v) => set({ start: v || '' })} /></Stack>
             <Stack space="space.050"><Label labelFor="b-end">To</Label><DatePicker id="b-end" value={cfg.end || undefined} placeholder="today" onChange={(v) => set({ end: v || '' })} /></Stack>
@@ -235,7 +262,7 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
         <Button onClick={() => setPreview(cfg)}>Preview</Button>
         <Button appearance="subtle" onClick={onCancel}>Cancel</Button>
       </Inline>
-      {preview && <BurnupChart config={preview} title={name || 'Preview'} />}
+      {preview && <BurnupChart config={preview} />}
     </Stack>
   );
 };

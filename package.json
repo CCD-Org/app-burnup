@@ -4,6 +4,7 @@
   "private": true,
   "description": "Forge: uniwersalny wykres burnup dla dowolnego JQL (zapisane i udostepniane burnupy, linie statusow, gadzet dashboardu)",
   "scripts": {
+    "build": "node scripts/build-chart.mjs",
     "test": "node --test"
   },
   "dependencies": {
@@ -16,5 +17,8 @@
   },
   "overrides": {
     "prosemirror-view": "^1.42.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
   }
 }
