@@ -239,12 +239,12 @@ async function compute(config) {
   const allFields = await jira('GET', route`/rest/api/3/field`);
   const fieldIds = measureFieldIds(config.measure, allFields);
   if (config.measure.type === 'storyPoints' && !fieldIds.length) throw new Error('No story point field on this site - use a custom field.');
-  const { issues, truncated } = await scopeIssues(config.scope, ['created', 'status', ...fieldIds], budget);
+  const { issues, truncated } = await scopeIssues(config.scope, ['created', 'status', 'resolutiondate', ...fieldIds], budget);
   const histories = issues.length ? await statusHistories(issues) : new Map();
   const points = issues.map((i) => ({
     key: i.key,
     created: toDay(i.fields.created),
-    timeline: statusTimeline(i.fields.created, i.fields.status?.id, histories.get(String(i.id))),
+    timeline: statusTimeline(i.fields.created, i.fields.status?.id, histories.get(String(i.id)), i.fields.resolutiondate),
     ...measureValue(i.fields, config.measure, fieldIds, config.unestimated),
   }));
   const chart = buildBurnup(points, { ...config, today: new Date().toISOString().slice(0, 10) });

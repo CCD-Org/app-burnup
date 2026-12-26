@@ -42,6 +42,14 @@ test('status timeline from changelog: unordered entries, several changes a day, 
   assert.deepEqual(statusTimeline('2026-12-01T08:00:00Z', PROG, []), [{ day: '2026-12-01', status: PROG }]);
 });
 
+test('issues without status history (CSV import): resolved ones enter their status on the resolution date', () => {
+  assert.deepEqual(statusTimeline('2026-06-01T10:00:00Z', DONE, [], '2026-07-15T10:00:00Z'),
+    [{ day: '2026-06-01', status: '' }, { day: '2026-07-15', status: DONE }]);
+  assert.deepEqual(statusTimeline('2026-06-01T10:00:00Z', PROG, [], null), [{ day: '2026-06-01', status: PROG }]);
+  const withHistory = statusTimeline('2026-06-01T10:00:00Z', DONE, [hist('2026-06-03', TODO, DONE)], '2026-09-01T10:00:00Z');
+  assert.equal(statusAt(withHistory, '2026-06-04'), DONE, 'history wins over the resolution date');
+});
+
 test('lines follow status history; reopened issues leave Done again', () => {
   const pts = [
     point('A-1', [['2026-12-01', TODO], ['2026-12-03', RUAT], ['2026-12-05', DONE]]),
