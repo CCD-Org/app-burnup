@@ -1,0 +1,44 @@
+# Burnup chart - uniwersalny wykres burnup dla dowolnego JQL (Story FRG-8).
+# Gadzet dashboardu (konfiguracja zapisana w gadzecie) i strona projektu (JQL domyslnie = projekt).
+# Wdrazana przez platforme CI/CD (forge deploy): test -> development, uat -> staging, prod -> production.
+modules:
+  jira:dashboardGadget:
+    - key: burnup-gadget
+      title: Burnup chart
+      description: Scope and completed work over time for any JQL, with ideal line and
+        forecast.
+      thumbnail: resource:icons;burnup.svg
+      resource: gadget
+      resolver:
+        function: resolver
+      render: native
+      edit:
+        resource: gadget-edit
+        render: native
+  jira:projectPage:
+    - key: burnup-page
+      title: Burnup chart
+      resource: page
+      resolver:
+        function: resolver
+      render: native
+      layout: basic
+  function:
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: gadget
+    path: src/frontend/gadget.jsx
+  - key: gadget-edit
+    path: src/frontend/gadget-edit.jsx
+  - key: icons
+    path: icons
+  - key: page
+    path: src/frontend/page.jsx
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/c928befb-57e7-4e4c-b233-4dd417d00a50
+permissions:
+  scopes:
+    - read:jira-work
