@@ -1,0 +1,153 @@
+// Burnup chart rendered in a UI Kit <Frame>: SVG in the style of Jira's version / release burnup reports.
+// Data comes from the UI Kit host over the Events API (the host already computed it with the resolver).
+import { events, view } from '@forge/bridge';
+import { byLine, dateTicks, dayMs, niceTicks, shortDate, stepArea, stepPath, valueAt } from './scale';
+
+const SVG = 'http://www.w3.org/2000/svg';
+const BASE_CLASS = { Scope: 'c-scope', Done: 'c-done', Ideal: 'c-ideal', Forecast: 'c-forecast' };
+const EXTRA_CLASSES = ['c-x1', 'c-x2', 'c-x3', 'c-x4', 'c-x5', 'c-x6'];
+const M = { top: 28, right: 20, bottom: 30, left: 44 };
+
+const app = document.getElementById('app');
+let current = null;
+let localId = null;
+
+const el = (tag, attrs = {}, parent) => {
+  const n = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  if (parent) parent.appendChild(n);
+  return n;
+};
+const html = (tag, cls, parent, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  if (parent) parent.appendChild(n);
+  return n;
+};
+const fmt = (v) => (v === null || v === undefined ? '-' : Number.isInteger(v) ? String(v) : v.toFixed(1));
+
+function classes(lines) {
+  let i = 0;
+  return Object.fromEntries(lines.map((l) => [l, BASE_CLASS[l] || EXTRA_CLASSES[(i++) % EXTRA_CLASSES.length]]));
+}
+
+function render() {
+  const data = current;
+  app.textContent = '';
+  if (!data) return;
+  const cls = classes(data.lines);
+  const lines = byLine(data.series);
+  const width = Math.max(320, app.clientWidth || 600);
+  const height = data.compact ? 280 : 360;
+  const pw = width - M.left - M.right;
+  const ph = height - M.top - M.bottom;
+
+  // Legend (Atlassian chart style: swatch + label, above the plot).
+  const legend = html('div', 'legend', app);
+  for (const l of data.lines) {
+    const item = html('span', 'legend-item', legend);
+    html('span', `swatch ${cls[l]} ${l === 'Ideal' || l === 'Forecast' ? 'dashed' : l === 'Done' ? 'area' : ''}`, item);
+    html('span', '', item, l);
+  }
+
+  const dates = data.series.map((p) => p.date);
+  const x0 = dayMs(data.start);
+  const x1 = dayMs(dates.reduce((m, d) => (d > m ? d : m), data.end));
+  const yMax = niceTicks(Math.max(1, ...data.series.map((p) => p.value)), data.compact ? 4 : 5);
+  const sx = (t) => M.left + ((t - x0) / Math.max(1, x1 - x0)) * pw;
+  const sy = (v) => M.top + ph - (v / yMax.max) * ph;
+  const refYear = new Date(x0).getUTCFullYear();
+
+  const svg = el('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Burnup chart ${data.start} to ${data.end}` }, app);
+
+  // Grid and axes
+  const grid = el('g', { class: 'grid' }, svg);
+  for (const v of yMax.ticks) {
+    el('line', { x1: M.left, x2: M.left + pw, y1: sy(v), y2: sy(v), class: v === 0 ? 'axis' : 'gridline' }, grid);
+    el('text', { x: M.left - 8, y: sy(v) + 4, class: 'tick', 'text-anchor': 'end' }, grid).textContent = fmt(v);
+  }
+  for (const t of dateTicks(data.start, dates.reduce((m, d) => (d > m ? d : m), data.end), Math.max(3, Math.floor(pw / 90)))) {
+    el('text', { x: sx(t), y: M.top + ph + 20, class: 'tick', 'text-anchor': 'middle' }, grid).textContent = shortDate(t, refYear);
+  }
+
+  // Markers: target date and today
+  const marker = (date, label, klass) => {
+    const x = sx(dayMs(date));
+    if (x < M.left || x > M.left + pw) return;
+    el('line', { x1: x, x2: x, y1: M.top - 6, y2: M.top + ph, class: `marker ${klass}` }, svg);
+    el('text', { x, y: M.top - 10, class: `marker-label ${klass}`, 'text-anchor': 'middle' }, svg).textContent = label;
+  };
+  if (data.target) marker(data.target, `Target ${shortDate(dayMs(data.target), refYear)}`, 'm-target');
+  if (data.today && data.today !== data.target) marker(data.today, 'Today', 'm-today');
+
+  const pts = (rows) => rows.map((p) => [sx(dayMs(p.date)), sy(p.value)]);
+  // Done: filled step area like the "completed" area in Jira's version report
+  if (lines.Done) el('path', { d: stepArea(pts(lines.Done), sy(0)), class: `area ${cls.Done}`, 'fill-opacity': 0.14 }, svg);
+  for (const l of data.lines) {
+    if (!lines[l]) continue;
+    const straight = l === 'Ideal' || l === 'Forecast';
+    const p = pts(lines[l]);
+    el('path', { d: straight ? `M${p.map((q) => q.join(',')).join('L')}` : stepPath(p), class: `line ${cls[l]} ${straight ? 'dashed' : ''}`, fill: 'none' }, svg);
+  }
+  // Predicted completion point at the end of the forecast
+  if (lines.Forecast && data.summary?.forecast) {
+    const last = lines.Forecast[lines.Forecast.length - 1];
+    const [fx, fy] = [sx(dayMs(last.date)), sy(last.value)];
+    el('circle', { cx: fx, cy: fy, r: 4, class: `dot ${cls.Forecast}` }, svg);
+    if (last.date === data.summary.forecast) {
+      el('text', { x: Math.min(fx, M.left + pw - 4), y: fy - 10, class: 'marker-label', 'text-anchor': fx > M.left + pw - 80 ? 'end' : 'middle' }, svg)
+        .textContent = `Predicted ${shortDate(dayMs(data.summary.forecast), refYear)}`;
+    }
+  }
+
+  // Hover: crosshair, dots and tooltip card
+  const hover = el('g', { class: 'hover hidden' }, svg);
+  const cross = el('line', { y1: M.top, y2: M.top + ph, class: 'crosshair' }, hover);
+  const dots = data.lines.map((l) => el('circle', { r: 4, class: `dot ${cls[l]}` }, hover));
+  const tip = html('div', 'tooltip hidden', app);
+  const hit = el('rect', { x: M.left, y: M.top, width: pw, height: ph, class: 'hit' }, svg);
+  const axisDates = [...new Set(dates)].sort();
+  const move = (evt) => {
+    const box = svg.getBoundingClientRect();
+    const px = evt.clientX - box.left;
+    const t = x0 + ((px - M.left) / pw) * (x1 - x0);
+    let date = axisDates[0];
+    for (const d of axisDates) if (Math.abs(dayMs(d) - t) < Math.abs(dayMs(date) - t)) date = d;
+    const x = sx(dayMs(date));
+    cross.setAttribute('x1', x); cross.setAttribute('x2', x);
+    tip.textContent = '';
+    html('div', 'tip-title', tip, shortDate(dayMs(date), 0));
+    data.lines.forEach((l, i) => {
+      const v = lines[l] ? (l === 'Ideal' || l === 'Forecast' ? lines[l].find((p) => p.date === date)?.value ?? null : valueAt(lines[l], date)) : null;
+      if (v === null) { dots[i].setAttribute('class', 'hidden'); return; }
+      dots[i].setAttribute('class', `dot ${cls[l]}`);
+      dots[i].setAttribute('cx', x); dots[i].setAttribute('cy', sy(v));
+      const row = html('div', 'tip-row', tip);
+      html('span', `swatch ${cls[l]}`, row);
+      html('span', 'tip-label', row, l);
+      html('span', 'tip-value', row, fmt(v));
+    });
+    hover.setAttribute('class', 'hover');
+    tip.className = 'tooltip';
+    const left = x + 14 + tip.offsetWidth > width ? x - 14 - tip.offsetWidth : x + 14;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${M.top + legend.offsetHeight}px`;
+  };
+  hit.addEventListener('mousemove', move);
+  hit.addEventListener('mouseleave', () => { hover.setAttribute('class', 'hover hidden'); tip.className = 'tooltip hidden'; });
+}
+
+async function main() {
+  try { await view.theme.enable(); } catch (e) { /* tokens fall back to light values in CSS */ }
+  try { localId = (await view.getContext())?.localId || null; } catch (e) { localId = null; }
+  await events.on('burnup-chart:data', (payload) => {
+    if (payload?.localId && localId && payload.localId !== localId) return; // another gadget on the same dashboard
+    current = payload?.data || null;
+    render();
+  });
+  new ResizeObserver(() => current && render()).observe(app);
+  await events.emit('burnup-chart:ready', { localId });
+}
+
+main();

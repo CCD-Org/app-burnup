@@ -6,7 +6,7 @@ import { BurnupChart } from './components';
 const App = () => {
   const context = useProductContext();
   if (!context) return null;
-  const { burnupId, name } = context.extension?.gadgetConfiguration || {};
+  const { burnupId } = context.extension?.gadgetConfiguration || {};
   if (!burnupId) {
     return (
       <SectionMessage appearance="information" title="Choose a burnup">
@@ -14,7 +14,7 @@ const App = () => {
       </SectionMessage>
     );
   }
-  return <BurnupChart id={burnupId} title={name} compact />;
+  return <BurnupChart id={burnupId} compact />;
 };
 
 ForgeReconciler.render(<React.StrictMode><App /></React.StrictMode>);

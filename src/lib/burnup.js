@@ -193,7 +193,7 @@ export function buildBurnup(points, opts) {
   const forecast = remaining === 0 ? end : velocity > 0 ? addDays(end, Math.ceil(remaining / velocity)) : null;
 
   const horizon = [target, forecast].filter((d) => d && d > end).sort().pop();
-  const limit = addDays(end, Math.max(span, 28));
+  const limit = addDays(end, Math.max(span * 2, 56)); // how far ahead the axis may reach for target and forecast
   const future = horizon ? axis(end, horizon < limit ? horizon : limit, step).slice(1) : [];
 
   if (target) {
@@ -210,7 +210,7 @@ export function buildBurnup(points, opts) {
   }
 
   return {
-    start, end, target, step,
+    start, end, target, step, today,
     lines: ['Scope', ...extra.map((l) => l.name), 'Done', ...(target ? ['Ideal'] : []), ...(forecast && forecast > end && remaining > 0 ? ['Forecast'] : [])],
     series: series.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
     summary: {
