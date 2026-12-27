@@ -117,7 +117,14 @@ export const defaultDoneStatuses = (statuses) => statuses.filter((s) => s.status
  * Status timeline of one issue: [{ day, status }] from creation, oldest first.
  * histories = changelog entries ({ created, items: [{ fieldId|field: 'status', from, to }] }), any order.
  */
-export function statusTimeline(created, currentStatus, histories = []) {
+export const UNKNOWN_STATUS = '';
+
+/**
+ * resolved: resolution date - used only for issues without any status change in their history (e.g. CSV imports):
+ * such a resolved issue enters its current status on the resolution date; before that its status is unknown
+ * (counted in Scope, in no status line). Without history and resolution the current status applies from creation.
+ */
+export function statusTimeline(created, currentStatus, histories = [], resolved = null) {
   const changes = [];
   for (const h of histories) {
     for (const it of h.items || []) {
@@ -125,6 +132,13 @@ export function statusTimeline(created, currentStatus, histories = []) {
     }
   }
   changes.sort((a, b) => a.at - b.at);
+  if (!changes.length) {
+    const day = toDay(created);
+    const done = toDay(resolved);
+    return done && done > day
+      ? [{ day, status: UNKNOWN_STATUS }, { day: done, status: String(currentStatus) }]
+      : [{ day, status: String(currentStatus) }];
+  }
   const first = changes.length ? changes[0].from : String(currentStatus);
   const out = [{ day: toDay(created), status: first }];
   for (const c of changes) {
