@@ -2,7 +2,7 @@
   "name": "app-burnup",
   "version": "0.1.0",
   "private": true,
-  "description": "Forge: uniwersalny wykres burnup dla dowolnego JQL (zapisane i udostepniane burnupy, linie statusow, gadzet dashboardu)",
+  "description": "Forge: uniwersalny wykres burnup dla dowolnego JQL (zapisane i udostepniane burnupy, linie statusow, widget dashboardu)",
   "scripts": {
     "build": "node scripts/build-chart.mjs",
     "prepare": "node scripts/build-chart.mjs",
@@ -11,6 +11,8 @@
   "dependencies": {
     "@forge/api": "^8.6.0",
     "@forge/bridge": "^7.5.0",
+    "@forge/dashboards-bridge": "^3.0.0",
+    "@forge/hooks": "^2.1.1",
     "@forge/kvs": "^2.1.4",
     "@forge/react": "^12.6.1",
     "@forge/resolver": "^2.0.2",
