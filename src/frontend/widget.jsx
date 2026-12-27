@@ -1,12 +1,13 @@
 import React from 'react';
 import ForgeReconciler, { SectionMessage, Spinner, Text } from '@forge/react';
-import { useWidgetConfig } from '@forge/hooks/dashboards';
+import { useWidgetConfig, useWidgetContext } from '@forge/hooks/dashboards';
 import { BurnupChart } from './components';
 
 // Widget for the new Jira dashboards (dashboards:widget): shows one saved burnup (chosen in widget-edit.jsx) to anyone
 // who can see the dashboard, if its owner allowed it on dashboards; computed with the app's access (aggregates only).
 const App = () => {
   const { config } = useWidgetConfig();
+  const widget = useWidgetContext();
   if (config === undefined) return <Spinner label="Loading" />;
   const burnupId = config?.burnupId;
   if (!burnupId) {
@@ -16,7 +17,8 @@ const App = () => {
       </SectionMessage>
     );
   }
-  return <BurnupChart id={burnupId} compact embedded />;
+  // Fit the widget's container (px from the dashboard layout) so the widget never scrolls.
+  return <BurnupChart id={burnupId} compact embedded fitHeight={widget?.layout?.height} />;
 };
 
 ForgeReconciler.render(<React.StrictMode><App /></React.StrictMode>);
