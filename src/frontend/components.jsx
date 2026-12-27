@@ -60,8 +60,18 @@ const DataTable = ({ data }) => {
   );
 };
 
+// fitHeight (dashboard widget): the whole chart block fits this many px - header, legend and plot, no footer, no scrollbar.
+const HEADER_PX = 36;
+const GAP_PX = 16;
+const LEGEND_PX = 28;
+const SAFETY_PX = 14;
+const MIN_PLOT_PX = 110;
+const plotHeight = (fitHeight) => (fitHeight
+  ? Math.max(MIN_PLOT_PX, Math.floor(fitHeight - HEADER_PX - GAP_PX - LEGEND_PX - SAFETY_PX))
+  : undefined);
+
 /** Chart of a saved burnup (id) or of an unsaved configuration (config). */
-export const BurnupChart = ({ id, config, compact = false, embedded = false }) => {
+export const BurnupChart = ({ id, config, compact = false, embedded = false, fitHeight }) => {
   const [data, setData] = useState(null);
   const [table, setTable] = useState(false);
   const dep = id || JSON.stringify(config);
@@ -70,7 +80,8 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false }) =
     call(embedded ? 'computeEmbedded' : 'computeBurnup', id ? { id } : { config }).then(setData);
   }, [dep]);
   const ok = data && !data.error && data.summary?.issues > 0;
-  const payload = useMemo(() => (ok ? { ...data, compact } : null), [data, compact]);
+  const height = plotHeight(fitHeight);
+  const payload = useMemo(() => (ok ? { ...data, compact, height } : null), [data, compact, height]);
   useChartFrame(payload);
 
   if (!data) return <Spinner label="Loading issues and status history" />;
@@ -101,14 +112,14 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false }) =
         </Inline>
       )}
       {table ? <DataTable data={data} /> : <Frame resource="chart" />}
-      <Inline space="space.100" alignBlock="center" spread="space-between">
+      {!fitHeight && <Inline space="space.100" alignBlock="center" spread="space-between">
         <Text size="small" color="color.text.subtlest">
           {`${data.measureLabel}. ${s.issues} issues; status lines from each issue's history, Scope from creation date; estimates are current values.`
             + (s.unestimated ? ` ${s.unestimated} without estimate use the default value.` : '')
             + (data.truncated ? ' Not all issues were loaded - narrow the scope.' : '')}
         </Text>
         <Button appearance="subtle" spacing="compact" onClick={() => setTable(!table)}>{table ? 'View as chart' : 'View as table'}</Button>
-      </Inline>
+      </Inline>}
     </Stack>
   );
 };

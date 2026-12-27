@@ -39,7 +39,7 @@ function render() {
   const cls = classes(data.lines);
   const lines = byLine(data.series);
   const width = Math.max(320, app.clientWidth || 600);
-  const height = data.compact ? 280 : 360;
+  const height = data.height > 0 ? data.height : data.compact ? 280 : 360;
   const pw = width - M.left - M.right;
   const ph = height - M.top - M.bottom;
 
