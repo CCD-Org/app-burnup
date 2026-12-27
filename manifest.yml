@@ -1,5 +1,5 @@
 # Burnup chart - uniwersalny wykres burnup (Story FRG-8).
-# Apps > Burnups: zapisane burnupy uzytkownika, udostepniane jak filtry (Forge storage); gadzet dashboardu pokazuje wybrany burnup.
+# Apps > Burnups: zapisane burnupy uzytkownika, udostepniane jak filtry (Forge storage); widget nowych dashboardow Jira (dashboards:widget, FRG-11) pokazuje wybrany burnup.
 # Wykres: statyczna aplikacja w <Frame> (static/chart, budowana przez npm run build).
 # Wdrazana przez platforme CI/CD (forge deploy): test -> development, uat -> staging, prod -> production.
 modules:
@@ -11,17 +11,17 @@ modules:
         function: resolver
       render: native
       layout: basic
-  jira:dashboardGadget:
-    - key: burnup-gadget
+  dashboards:widget:
+    - key: burnup-widget
       title: Burnup chart
       description: Shows a saved burnup (Apps > Burnups) - scope, done and status lines with ideal line and forecast.
       thumbnail: resource:icons;burnup.svg
-      resource: gadget
+      resource: widget
       resolver:
         function: resolver
       render: native
       edit:
-        resource: gadget-edit
+        resource: widget-edit
         render: native
   function:
     - key: resolver
@@ -29,10 +29,10 @@ modules:
 resources:
   - key: burnups
     path: src/frontend/burnups.jsx
-  - key: gadget
-    path: src/frontend/gadget.jsx
-  - key: gadget-edit
-    path: src/frontend/gadget-edit.jsx
+  - key: widget
+    path: src/frontend/widget.jsx
+  - key: widget-edit
+    path: src/frontend/widget-edit.jsx
   - key: icons
     path: icons
   - key: chart

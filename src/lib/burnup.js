@@ -275,7 +275,7 @@ export function canView(burnup, viewer) {
     || s.projects.some((p) => viewer.projectIds?.has(p.id));
 }
 
-/** Owner's choice: the burnup may be shown in embedded views (dashboard gadget) to anyone who can see them. */
+/** Owner's choice: the burnup may be shown in embedded views (dashboard widget) to anyone who can see them. */
 export const canEmbed = (burnup) => Boolean(burnup && burnup.embed === true);
 
 export const canEdit = (burnup, accountId) => Boolean(burnup && accountId && burnup.owner === accountId);

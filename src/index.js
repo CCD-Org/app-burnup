@@ -14,7 +14,7 @@ const TIME_BUDGET_MS = 20000;
 const resolver = new Resolver();
 
 // Jira calls as the viewer: in the app a burnup only counts issues the viewer may see, also when it is shared.
-// Embedded views (dashboard gadget) use appJira instead: the owner allowed the chart there for anyone who sees it.
+// Embedded views (dashboard widget) use appJira instead: the owner allowed the chart there for anyone who sees it.
 const requester = (asApp) => async (method, path, body) => {
   const res = await (asApp ? api.asApp() : api.asUser()).requestJira(path, {
     method,
@@ -269,7 +269,7 @@ resolver.define('computeBurnup', async ({ payload, context }) => {
 });
 
 /**
- * Chart for an embedded view (dashboard gadget): any viewer, computed with the app's access, only if the owner allowed
+ * Chart for an embedded view (dashboard widget): any viewer, computed with the app's access, only if the owner allowed
  * embedding. Returns the aggregated chart only - no issue keys or summaries.
  */
 resolver.define('computeEmbedded', async ({ payload }) => {
