@@ -61,13 +61,13 @@ const DataTable = ({ data }) => {
 };
 
 /** Chart of a saved burnup (id) or of an unsaved configuration (config). */
-export const BurnupChart = ({ id, config, compact = false }) => {
+export const BurnupChart = ({ id, config, compact = false, embedded = false }) => {
   const [data, setData] = useState(null);
   const [table, setTable] = useState(false);
   const dep = id || JSON.stringify(config);
   useEffect(() => {
     setData(null);
-    call('computeBurnup', id ? { id } : { config }).then(setData);
+    call(embedded ? 'computeEmbedded' : 'computeBurnup', id ? { id } : { config }).then(setData);
   }, [dep]);
   const ok = data && !data.error && data.summary?.issues > 0;
   const payload = useMemo(() => (ok ? { ...data, compact } : null), [data, compact]);
@@ -76,7 +76,7 @@ export const BurnupChart = ({ id, config, compact = false }) => {
   if (!data) return <Spinner label="Loading issues and status history" />;
   if (data.error) return <Errors errors={[data.error]} />;
   const s = data.summary;
-  if (!s.issues) return <SectionMessage appearance="information" title="No issues"><Text>The scope has no issues you can see.</Text></SectionMessage>;
+  if (!s.issues) return <SectionMessage appearance="information" title="No issues"><Text>{embedded ? 'The scope has no issues.' : 'The scope has no issues you can see.'}</Text></SectionMessage>;
   const forecast = s.remaining === 0 ? 'Complete' : s.forecast ? niceDate(s.forecast) : 'No progress';
   return (
     <Stack space="space.200">
@@ -271,6 +271,7 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
 
 export const ShareEditor = ({ burnup, onSaved, onCancel }) => {
   const [share, setShare] = useState(burnup.share);
+  const [embed, setEmbed] = useState(Boolean(burnup.embed));
   const [groups, setGroups] = useState([]);
   const [projects, setProjects] = useState([]);
   const [error, setError] = useState(null);
@@ -281,7 +282,7 @@ export const ShareEditor = ({ burnup, onSaved, onCancel }) => {
   const gOpts = [...groups, ...share.groups].filter((g, i, a) => a.findIndex((x) => x.id === g.id) === i).map((g) => ({ value: g.id, label: g.name || g.id }));
   const pOpts = [...projects, ...share.projects].filter((p, i, a) => a.findIndex((x) => x.id === p.id) === i).map((p) => ({ value: p.id, label: `${p.name} (${p.key})` }));
   const save = async () => {
-    const r = await call('shareBurnup', { id: burnup.id, share });
+    const r = await call('shareBurnup', { id: burnup.id, share, embed });
     if (r.error) setError(r.error); else onSaved(r.burnup);
   };
   return (
@@ -312,6 +313,14 @@ export const ShareEditor = ({ burnup, onSaved, onCancel }) => {
           </Stack>
         </Stack>
       )}
+      <Stack space="space.050">
+        <Heading size="small" as="h3">Dashboards</Heading>
+        <Checkbox label="Allow on dashboards" isChecked={embed} onChange={(e) => setEmbed(e.target.checked)} />
+        <Text size="small" color="color.text.subtle">
+          People you share with can add this burnup to a dashboard. Anyone who can see that dashboard then sees the chart and its totals,
+          counted with the app's access - also issues they cannot open themselves. Issue keys and summaries are never shown there.
+        </Text>
+      </Stack>
       <Inline space="space.100">
         <Button appearance="primary" onClick={save}>Save sharing</Button>
         <Button appearance="subtle" onClick={onCancel}>Cancel</Button>

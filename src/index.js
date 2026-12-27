@@ -2,7 +2,7 @@ import Resolver from '@forge/resolver';
 import api, { assumeTrustedRoute, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import {
-  EMPTY_SHARE, buildBurnup, canEdit, canView, childrenJql, chunk, defaultDoneStatuses, keyList, measureFieldIds, measureValue,
+  EMPTY_SHARE, buildBurnup, canEdit, canEmbed, canView, childrenJql, chunk, defaultDoneStatuses, keyList, measureFieldIds, measureValue,
   normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary, statusOptions, statusTimeline, toDay,
 } from './lib/burnup';
 
@@ -13,9 +13,10 @@ const TIME_BUDGET_MS = 20000;
 
 const resolver = new Resolver();
 
-// Jira calls as the viewer: a burnup only counts issues the viewer may see, also when it is shared.
-async function jira(method, path, body) {
-  const res = await api.asUser().requestJira(path, {
+// Jira calls as the viewer: in the app a burnup only counts issues the viewer may see, also when it is shared.
+// Embedded views (dashboard gadget) use appJira instead: the owner allowed the chart there for anyone who sees it.
+const requester = (asApp) => async (method, path, body) => {
+  const res = await (asApp ? api.asApp() : api.asUser()).requestJira(path, {
     method,
     headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -27,7 +28,9 @@ async function jira(method, path, body) {
     throw new Error(msg || `Jira HTTP ${res.status}`);
   }
   return data;
-}
+};
+const jira = requester(false);
+const appJira = requester(true);
 
 const fail = (e) => ({ error: String(e?.message || e) });
 
@@ -69,7 +72,8 @@ async function loadVisible(id, accountId) {
 
 const view = (b, accountId) => ({
   id: b.id, name: b.name, owner: b.owner, updated: b.updated, config: b.config, share: b.share || EMPTY_SHARE,
-  scope: scopeSummary(b.config.scope), sharedWith: shareSummary(b.share), editable: canEdit(b, accountId),
+  embed: canEmbed(b), scope: scopeSummary(b.config.scope), sharedWith: `${shareSummary(b.share)}${canEmbed(b) ? ' + dashboards' : ''}`,
+  editable: canEdit(b, accountId),
 });
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -139,7 +143,7 @@ resolver.define('shareBurnup', async ({ payload, context }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can share this burnup.' };
-    const next = { ...b, share: normaliseShare(payload.share), updated: new Date().toISOString() };
+    const next = { ...b, share: normaliseShare(payload.share), embed: payload.embed === true, updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, next);
     return { burnup: view(next, context.accountId) };
   } catch (e) { return fail(e); }
@@ -166,11 +170,11 @@ resolver.define('deleteBurnup', async ({ payload, context }) => {
 
 // ---------- chart data ----------
 
-async function search(jql, fields, budget) {
+async function search(rq, jql, fields, budget) {
   const issues = [];
   let nextPageToken;
   do {
-    const page = await jira('POST', route`/rest/api/3/search/jql`, { jql, fields, maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
+    const page = await rq('POST', route`/rest/api/3/search/jql`, { jql, fields, maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
     issues.push(...(page.issues || []));
     nextPageToken = page.nextPageToken;
     if (issues.length >= MAX_ISSUES || budget()) return { issues, truncated: Boolean(nextPageToken) };
@@ -178,28 +182,28 @@ async function search(jql, fields, budget) {
   return { issues, truncated: false };
 }
 
-async function validate(jql) {
-  const p = await jira('POST', route`/rest/api/3/jql/parse?validation=strict`, { queries: [jql] });
+async function validate(rq, jql) {
+  const p = await rq('POST', route`/rest/api/3/jql/parse?validation=strict`, { queries: [jql] });
   const errors = p.queries?.[0]?.errors || [];
   if (errors.length) throw new Error(`JQL: ${errors.join('; ')}`);
 }
 
 /** Issues in scope: everything below the top issue (level by level), or a JQL query; optional extra filter. */
-async function scopeIssues(scope, fields, budget) {
+async function scopeIssues(rq, scope, fields, budget) {
   if (scope.type === 'jql') {
-    await validate(scope.jql);
-    return search(scope.jql, fields, budget);
+    await validate(rq, scope.jql);
+    return search(rq, scope.jql, fields, budget);
   }
-  const top = await jira('GET', route`/rest/api/3/issue/${scope.issueKey}?fields=summary`).catch(() => null);
+  const top = await rq('GET', route`/rest/api/3/issue/${scope.issueKey}?fields=summary`).catch(() => null);
   if (!top) throw new Error(`Issue ${scope.issueKey} does not exist or you cannot see it.`);
-  if (scope.filterJql) await validate(scope.filterJql);
+  if (scope.filterJql) await validate(rq, scope.filterJql);
   const found = new Map();
   let level = [scope.issueKey];
   let truncated = false;
   for (let depth = 0; depth < MAX_DEPTH && level.length && !truncated; depth += 1) {
     const next = [];
     for (const part of chunk(level, 50)) {
-      const r = await search(childrenJql(part, scope.includeSubtasks), fields, budget);
+      const r = await search(rq, childrenJql(part, scope.includeSubtasks), fields, budget);
       truncated = truncated || r.truncated;
       for (const i of r.issues) if (!found.has(i.key)) { found.set(i.key, i); next.push(i.key); }
       if (found.size >= MAX_ISSUES || budget()) { truncated = true; break; }
@@ -210,7 +214,7 @@ async function scopeIssues(scope, fields, budget) {
   if (scope.filterJql && issues.length) {
     const keep = new Set();
     for (const part of chunk(issues.map((i) => i.key), 100)) {
-      const r = await search(`key in (${keyList(part)}) AND (${scope.filterJql})`, ['key'], budget);
+      const r = await search(rq, `key in (${keyList(part)}) AND (${scope.filterJql})`, ['key'], budget);
       r.issues.forEach((i) => keep.add(i.key));
     }
     issues = issues.filter((i) => keep.has(i.key));
@@ -218,12 +222,12 @@ async function scopeIssues(scope, fields, budget) {
   return { issues, truncated };
 }
 
-async function statusHistories(issues) {
+async function statusHistories(rq, issues) {
   const byId = new Map();
   for (const part of chunk(issues.map((i) => i.id), 1000)) {
     let nextPageToken;
     do {
-      const r = await jira('POST', route`/rest/api/3/changelog/bulkfetch`, {
+      const r = await rq('POST', route`/rest/api/3/changelog/bulkfetch`, {
         issueIdsOrKeys: part, fieldIds: ['status'], maxResults: 10000, ...(nextPageToken ? { nextPageToken } : {}),
       });
       for (const l of r.issueChangeLogs || []) byId.set(String(l.issueId), [...(byId.get(String(l.issueId)) || []), ...(l.changeHistories || [])]);
@@ -233,14 +237,14 @@ async function statusHistories(issues) {
   return byId;
 }
 
-async function compute(config) {
+async function compute(config, rq = jira) {
   const started = Date.now();
   const budget = () => Date.now() - started > TIME_BUDGET_MS;
-  const allFields = await jira('GET', route`/rest/api/3/field`);
+  const allFields = await rq('GET', route`/rest/api/3/field`);
   const fieldIds = measureFieldIds(config.measure, allFields);
   if (config.measure.type === 'storyPoints' && !fieldIds.length) throw new Error('No story point field on this site - use a custom field.');
-  const { issues, truncated } = await scopeIssues(config.scope, ['created', 'status', 'resolutiondate', ...fieldIds], budget);
-  const histories = issues.length ? await statusHistories(issues) : new Map();
+  const { issues, truncated } = await scopeIssues(rq, config.scope, ['created', 'status', 'resolutiondate', ...fieldIds], budget);
+  const histories = issues.length ? await statusHistories(rq, issues) : new Map();
   const points = issues.map((i) => ({
     key: i.key,
     created: toDay(i.fields.created),
@@ -261,6 +265,21 @@ resolver.define('computeBurnup', async ({ payload, context }) => {
     const { config, errors } = normaliseConfig(cfg);
     if (errors.length) return { error: errors.join(' ') };
     return await compute(config);
+  } catch (e) { return fail(e); }
+});
+
+/**
+ * Chart for an embedded view (dashboard gadget): any viewer, computed with the app's access, only if the owner allowed
+ * embedding. Returns the aggregated chart only - no issue keys or summaries.
+ */
+resolver.define('computeEmbedded', async ({ payload }) => {
+  try {
+    const b = await kvs.get(`${PREFIX}${payload?.id}`);
+    if (!b) return { error: 'This burnup no longer exists.' };
+    if (!canEmbed(b)) return { error: 'The owner of this burnup does not allow it on dashboards.' };
+    const { config, errors } = normaliseConfig(b.config);
+    if (errors.length) return { error: errors.join(' ') };
+    return { ...(await compute(config, appJira)), name: b.name, embedded: true };
   } catch (e) { return fail(e); }
 });
 
