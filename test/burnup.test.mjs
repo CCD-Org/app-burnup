@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, axis, buildBurnup, canEdit, canView, childrenJql, daysBetween, defaultDoneStatuses, measureFieldIds, measureValue,
+  addDays, axis, buildBurnup, canEdit, canEmbed, canView, childrenJql, daysBetween, defaultDoneStatuses, measureFieldIds, measureValue,
   normaliseConfig, normaliseShare, numberFields, shareSummary, statusAt, statusOptions, statusTimeline, stepFor, toDay,
 } from '../src/lib/burnup.js';
 
@@ -150,4 +150,11 @@ test('metadata helpers', () => {
     { id: 'customfield_10016', name: 'Story point estimate', schema: { type: 'number' } },
     { id: 'summary', name: 'Summary', schema: { type: 'string' } },
   ]).map((f) => f.id), ['customfield_10016', 'customfield_1']);
+});
+
+test('embedding is the owner\'s explicit choice', () => {
+  assert.equal(canEmbed({ id: 'a', owner: 'u1' }), false);
+  assert.equal(canEmbed({ id: 'a', owner: 'u1', embed: 'yes' }), false);
+  assert.equal(canEmbed({ id: 'a', owner: 'u1', embed: true }), true);
+  assert.equal(canEmbed(null), false);
 });
