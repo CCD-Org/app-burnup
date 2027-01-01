@@ -8,7 +8,7 @@ import {
 } from './lib/burnup';
 import { CHANGE_MONTHS, HOUR_MS, changeRows, historyKey, monthsBack } from './lib/history';
 import { snapshotJob } from './lib/job';
-import { MAX_BASELINES, addItem, normaliseBaseline, removeItem } from './lib/plan';
+import { MAX_BASELINES, MAX_NOTES, addItem, normaliseBaseline, normaliseNote, removeItem } from './lib/plan';
 import { PREFIX, deleteHistory, indexEntry, loadIndex, saveIndex, updateIndex } from './lib/store';
 
 // FRG-48 (v2, sized with scripts/capacity.mjs for the Forge free tier): charts are computed in the browser (requestJira as
@@ -82,6 +82,7 @@ const view = (b, accountId) => ({
   embed: canEmbed(b), scope: b.config ? scopeSummary(b.config.scope) : b.scope,   // list entries come from the index (no config) sharedWith: `${shareSummary(b.share)}${canEmbed(b) ? ' + dashboards' : ''}`,
   editable: canEdit(b, accountId),
   baselines: b.baselines || [],
+  notes: b.notes || [],
 });
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -229,6 +230,30 @@ resolver.define('deleteBaseline', async ({ payload, context }) => {
   } catch (e) { return fail(e); }
 });
 
+// ---------- notes (FRG-51) ----------
+
+resolver.define('addNote', async ({ payload, context }) => {
+  try {
+    const b = await kvs.get(`${PREFIX}${payload.id}`);
+    if (!canEdit(b, context.accountId)) return { error: 'Only the owner can add notes.' };
+    const note = normaliseNote(payload.note, new Date().toISOString().slice(0, 10));
+    if (!note) return { error: 'Write the note.' };
+    const next = { ...b, notes: addItem(b.notes, note, MAX_NOTES) };
+    await kvs.set(`${PREFIX}${b.id}`, next);
+    return { notes: next.notes };
+  } catch (e) { return fail(e); }
+});
+
+resolver.define('deleteNote', async ({ payload, context }) => {
+  try {
+    const b = await kvs.get(`${PREFIX}${payload.id}`);
+    if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete notes.' };
+    const next = { ...b, notes: removeItem(b.notes, payload.noteId) };
+    await kvs.set(`${PREFIX}${b.id}`, next);
+    return { notes: next.notes };
+  } catch (e) { return fail(e); }
+});
+
 // ---------- scope change log (FRG-49) ----------
 
 /**
@@ -264,7 +289,7 @@ resolver.define('getEmbedded', async ({ payload }) => {
     if (!valid || Date.now() - Date.parse(hist.at) > HOUR_MS) await queueSnapshot(b.id, Boolean(valid));
     const baselines = b.baselines || [];
     return { name: b.name, config: { start: config.start, end: config.end, target: config.target }, hist: valid ? hist : null,
-      baseline: baselines[baselines.length - 1] || null };
+      baseline: baselines[baselines.length - 1] || null, notes: b.notes || [] };
   } catch (e) { return fail(e); }
 });
 
