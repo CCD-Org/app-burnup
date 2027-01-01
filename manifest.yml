@@ -1,5 +1,6 @@
 # Burnup chart - uniwersalny wykres burnup (Story FRG-8).
 # Apps > Burnups: zapisane burnupy uzytkownika, udostepniane jak filtry (Forge storage); widget nowych dashboardow Jira (dashboards:widget, FRG-11) pokazuje wybrany burnup.
+# FRG-48: codzienne migawki (scheduledTrigger -> kolejka -> konsument), historia w Forge storage (ledger:<id>).
 # Wykres: statyczna aplikacja w <Frame> (static/chart, budowana przez npm run build).
 # Wdrazana przez platforme CI/CD (forge deploy): test -> development, uat -> staging, prod -> production.
 modules:
@@ -23,9 +24,23 @@ modules:
       edit:
         resource: widget-edit
         render: native
+  scheduledTrigger:
+    # FRG-48: codzienne migawki zapisanych burnupow (zakres, wartosci, statusy) - historia zostaje po wyjsciu zadan z zakresu
+    - key: daily-snapshots
+      function: snapshot-all
+      interval: day
+  consumer:
+    - key: snapshot-consumer
+      queue: burnup-snapshots
+      function: snapshot-one
   function:
     - key: resolver
       handler: index.handler
+    - key: snapshot-all
+      handler: index.snapshotAll
+    - key: snapshot-one
+      handler: index.snapshotOne
+      timeoutSeconds: 900
 resources:
   - key: burnups
     path: src/frontend/burnups.jsx

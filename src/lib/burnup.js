@@ -161,6 +161,19 @@ export function statusAt(timeline, day) {
 
 // ---------- chart ----------
 
+/** FRG-48: in scope on `day` - periods from the daily snapshots ([[from, to|null]], to exclusive), else from creation. */
+export const inScope = (p, day) => (p.periods
+  ? p.periods.some(([from, to]) => from <= day && (to === null || to === undefined || day < to))
+  : p.created <= day);
+
+/** FRG-48: measure value on `day` - value history from the snapshots (before the first record: the first value), else current. */
+export function valueAt(p, day) {
+  if (!p.values || !p.values.length) return p.value;
+  let v = p.values[0][1];
+  for (const [d, x] of p.values) { if (d > day) break; v = x; }
+  return v;
+}
+
 export const stepFor = (span) => (span <= 62 ? 1 : span <= 371 ? 7 : 14);
 
 export function axis(start, end, step) {
@@ -171,7 +184,7 @@ export function axis(start, end, step) {
 }
 
 /**
- * points: [{ key, created, value, estimated, timeline }]
+ * points: [{ key, created, value, estimated, timeline, periods?, values? }] (periods/values: FRG-48 snapshots)
  * opts: { doneStatuses, lines: [{ name, statuses }], start?, end?, target?, today }
  */
 export function buildBurnup(points, opts) {
@@ -185,8 +198,8 @@ export function buildBurnup(points, opts) {
 
   const done = new Set((opts.doneStatuses || []).map(String));
   const extra = (opts.lines || []).map((l) => ({ name: l.name, set: new Set(l.statuses.map(String)) }));
-  const scopeAt = (d) => round(points.reduce((s, p) => (p.created <= d ? s + p.value : s), 0));
-  const inSet = (set, d) => round(points.reduce((s, p) => (p.created <= d && set.has(statusAt(p.timeline, d)) ? s + p.value : s), 0));
+  const scopeAt = (d) => round(points.reduce((s, p) => (inScope(p, d) ? s + valueAt(p, d) : s), 0));
+  const inSet = (set, d) => round(points.reduce((s, p) => (inScope(p, d) && set.has(statusAt(p.timeline, d)) ? s + valueAt(p, d) : s), 0));
 
   const span = daysBetween(start, end);
   const step = stepFor(span);
@@ -228,8 +241,8 @@ export function buildBurnup(points, opts) {
     lines: ['Scope', ...extra.map((l) => l.name), 'Done', ...(target ? ['Ideal'] : []), ...(forecast && forecast > end && remaining > 0 ? ['Forecast'] : [])],
     series: series.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
     summary: {
-      issues: points.length,
-      unestimated: points.filter((p) => !p.estimated).length,
+      issues: points.filter((p) => inScope(p, end)).length,
+      unestimated: points.filter((p) => inScope(p, end) && !p.estimated).length,
       scope, done: doneNow, remaining,
       percent: scope ? Math.round((doneNow / scope) * 100) : 0,
       scopeChange: round(scope - scopeAt(start)),

@@ -1,15 +1,22 @@
 import Resolver from '@forge/resolver';
 import api, { assumeTrustedRoute, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
+import { Queue } from '@forge/events';
 import {
   EMPTY_SHARE, buildBurnup, canEdit, canEmbed, canView, childrenJql, chunk, defaultDoneStatuses, keyList, measureFieldIds, measureValue,
   normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary, statusOptions, statusTimeline, toDay,
 } from './lib/burnup';
+import { joinLedger, mergePoints, splitLedger, updateLedger } from './lib/snapshots';
 
 const PREFIX = 'burnup:';
 const MAX_ISSUES = 5000;
 const MAX_DEPTH = 6;
 const TIME_BUDGET_MS = 20000;
+// FRG-48: daily snapshots - scheduled trigger puts one event per burnup on the queue, the consumer (timeout 900 s) snapshots it
+const LEDGER = 'ledger:';
+const SNAPSHOT_BUDGET_MS = 600000;
+const snapshotQueue = new Queue({ key: 'burnup-snapshots' });
+const today = () => new Date().toISOString().slice(0, 10);
 
 const resolver = new Resolver();
 
@@ -78,6 +85,33 @@ const view = (b, accountId) => ({
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
+// ---------- snapshot ledger (FRG-48): ledger:<id>:meta + ledger:<id>:<n> ----------
+
+async function loadLedger(id) {
+  const meta = await kvs.get(`${LEDGER}${id}:meta`);
+  if (!meta) return null;
+  const parts = await Promise.all(Array.from({ length: meta.parts }, (_, i) => kvs.get(`${LEDGER}${id}:${i}`)));
+  return joinLedger(meta, parts.map((x) => x || {}));
+}
+
+async function saveLedger(id, ledger) {
+  const old = await kvs.get(`${LEDGER}${id}:meta`);
+  const { meta, parts } = splitLedger(ledger);
+  for (const [i, part] of parts.entries()) await kvs.set(`${LEDGER}${id}:${i}`, part);
+  await kvs.set(`${LEDGER}${id}:meta`, meta);   // meta last: readers never see a part count without its parts
+  for (let i = parts.length; i < (old?.parts || 0); i += 1) await kvs.delete(`${LEDGER}${id}:${i}`);
+}
+
+async function deleteLedger(id) {
+  const meta = await kvs.get(`${LEDGER}${id}:meta`);
+  if (!meta) return;
+  await kvs.delete(`${LEDGER}${id}:meta`);
+  for (let i = 0; i < meta.parts; i += 1) await kvs.delete(`${LEDGER}${id}:${i}`);
+}
+
+/** History depends on what is counted and how: a changed scope or measure starts a new history. */
+const historyKey = (c) => JSON.stringify([c.scope, c.measure, c.unestimated]);
+
 // ---------- metadata for the editor ----------
 
 resolver.define('getMeta', async () => {
@@ -127,14 +161,21 @@ resolver.define('saveBurnup', async ({ payload, context }) => {
     if (!name) errors.unshift('Enter a name.');
     if (errors.length) return { errors };
     let b;
+    let fresh = true;
     if (payload.id) {
       b = await kvs.get(`${PREFIX}${payload.id}`);
       if (!canEdit(b, context.accountId)) return { errors: ['Only the owner can change this burnup. Use Copy to make your own.'] };
+      fresh = historyKey(b.config) !== historyKey(config);
     } else {
       b = { id: newId(), owner: context.accountId, share: EMPTY_SHARE, created: new Date().toISOString() };
     }
     b = { ...b, name, config, updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, b);
+    if (fresh) {
+      // new or changed scope/measure: new history, first snapshot right away (backfill), then daily
+      await deleteLedger(b.id);
+      await snapshotQueue.push({ body: { id: b.id } }).catch((e) => console.error(`snapshot ${b.id}: ${e.message}`));
+    }
     return { burnup: view(b, context.accountId) };
   } catch (e) { return fail(e); }
 });
@@ -155,6 +196,7 @@ resolver.define('copyBurnup', async ({ payload, context }) => {
     const b = { id: newId(), owner: context.accountId, share: EMPTY_SHARE, name: `Copy of ${src.name}`, config: src.config,
       created: new Date().toISOString(), updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, b);
+    await snapshotQueue.push({ body: { id: b.id } }).catch((e) => console.error(`snapshot ${b.id}: ${e.message}`));
     return { burnup: view(b, context.accountId) };
   } catch (e) { return fail(e); }
 });
@@ -164,6 +206,7 @@ resolver.define('deleteBurnup', async ({ payload, context }) => {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete this burnup.' };
     await kvs.delete(`${PREFIX}${b.id}`);
+    await deleteLedger(b.id);
     return { ok: true };
   } catch (e) { return fail(e); }
 });
@@ -237,9 +280,10 @@ async function statusHistories(rq, issues) {
   return byId;
 }
 
-async function compute(config, rq = jira) {
+/** Issues in scope today as chart points (+ field list for the measure label). */
+async function collect(config, rq = jira, budgetMs = TIME_BUDGET_MS) {
   const started = Date.now();
-  const budget = () => Date.now() - started > TIME_BUDGET_MS;
+  const budget = () => Date.now() - started > budgetMs;
   const allFields = await rq('GET', route`/rest/api/3/field`);
   const fieldIds = measureFieldIds(config.measure, allFields);
   if (config.measure.type === 'storyPoints' && !fieldIds.length) throw new Error('No story point field on this site - use a custom field.');
@@ -251,20 +295,26 @@ async function compute(config, rq = jira) {
     timeline: statusTimeline(i.fields.created, i.fields.status?.id, histories.get(String(i.id)), i.fields.resolutiondate),
     ...measureValue(i.fields, config.measure, fieldIds, config.unestimated),
   }));
-  const chart = buildBurnup(points, { ...config, today: new Date().toISOString().slice(0, 10) });
+  return { points, allFields, truncated };
+}
+
+/** Chart; ledger (FRG-48) adds issues that left the scope, join days and value history to the past. */
+async function compute(config, rq = jira, ledger = null) {
+  const { points, allFields, truncated } = await collect(config, rq);
+  const chart = buildBurnup(mergePoints(points, ledger, today()), { ...config, today: today() });
   const label = config.measure.type === 'count' ? 'Issue count'
     : config.measure.type === 'storyPoints' ? 'Story points'
       : allFields.find((f) => f.id === config.measure.fieldId)?.name || config.measure.fieldId;
-  return { ...chart, measureLabel: label, truncated };
+  return { ...chart, measureLabel: label, truncated, history: ledger ? { since: ledger.started, updated: ledger.updated } : null };
 }
 
 /** Chart for a saved burnup (by id) or for an unsaved configuration (preview in the editor). */
 resolver.define('computeBurnup', async ({ payload, context }) => {
   try {
-    const cfg = payload?.id ? (await loadVisible(payload.id, context.accountId)).config : payload?.config;
-    const { config, errors } = normaliseConfig(cfg);
+    const saved = payload?.id ? await loadVisible(payload.id, context.accountId) : null;
+    const { config, errors } = normaliseConfig(saved ? saved.config : payload?.config);
     if (errors.length) return { error: errors.join(' ') };
-    return await compute(config);
+    return await compute(config, jira, saved ? await loadLedger(saved.id) : null);
   } catch (e) { return fail(e); }
 });
 
@@ -279,8 +329,34 @@ resolver.define('computeEmbedded', async ({ payload }) => {
     if (!canEmbed(b)) return { error: 'The owner of this burnup does not allow it on dashboards.' };
     const { config, errors } = normaliseConfig(b.config);
     if (errors.length) return { error: errors.join(' ') };
-    return { ...(await compute(config, appJira)), name: b.name, embedded: true };
+    return { ...(await compute(config, appJira, await loadLedger(b.id))), name: b.name, embedded: true };
   } catch (e) { return fail(e); }
 });
 
 export const handler = resolver.getDefinitions();
+
+// ---------- daily snapshots (FRG-48) ----------
+
+/** Scheduled trigger (daily): one queue event per saved burnup. */
+export async function snapshotAll() {
+  const ids = (await allBurnups()).map((b) => b.id);
+  for (const part of chunk(ids, 50)) await snapshotQueue.push(part.map((id) => ({ body: { id } })));
+  console.log(`burnup snapshots queued: ${ids.length}`);
+}
+
+/**
+ * Queue consumer: today's issues of one burnup (app access - same as the dashboard widget, stored as keys, values and
+ * statuses only) -> ledger. A truncated result is not stored: missing issues would look as if they left the scope.
+ */
+export async function snapshotOne(event) {
+  const id = event?.body?.id;
+  const b = id && await kvs.get(`${PREFIX}${id}`);
+  if (!b) return;
+  const { config, errors } = normaliseConfig(b.config);
+  if (errors.length) { console.warn(`snapshot ${id}: invalid config`); return; }
+  const { points, truncated } = await collect(config, appJira, SNAPSHOT_BUDGET_MS);
+  if (truncated) { console.warn(`snapshot ${id}: more than ${MAX_ISSUES} issues or too slow - skipped`); return; }
+  const day = today();
+  await saveLedger(id, updateLedger(await loadLedger(id), day, points));
+  console.log(`snapshot ${id}: ${points.length} issues on ${day}`);
+}

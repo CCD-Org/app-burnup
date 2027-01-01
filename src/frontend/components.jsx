@@ -114,7 +114,11 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
       {table ? <DataTable data={data} /> : <Frame resource="chart" />}
       {!fitHeight && <Inline space="space.100" alignBlock="center" spread="space-between">
         <Text size="small" color="color.text.subtlest">
-          {`${data.measureLabel}. ${s.issues} issues; status lines from each issue's history, Scope from creation date; estimates are current values.`
+          {`${data.measureLabel}. ${s.issues} issues; status lines from each issue's history. `
+            // FRG-48: since the first daily snapshot Scope follows real scope changes and estimates keep their history
+            + (data.history
+              ? `Daily history since ${data.history.since}: issues that left the scope stay in the past, estimates as they were on each day; before that Scope counts from creation date.`
+              : 'Scope from creation date; estimates are current values (daily history starts after the first save of the burnup).')
             + (s.unestimated ? ` ${s.unestimated} without estimate use the default value.` : '')
             + (data.truncated ? ' Not all issues were loaded - narrow the scope.' : '')}
         </Text>

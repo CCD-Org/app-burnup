@@ -1,4 +1,4 @@
-﻿# app-burnup
+# app-burnup
 
 Aplikacja **Atlassian Forge** zespolu **FRG**, budowana i wydawana przez platforme CI/CD (Story FRG-8).
 
@@ -21,7 +21,12 @@ Aplikacja **Atlassian Forge** zespolu **FRG**, budowana i wydawana przez platfor
 Jak liczone (`src/lib/burnup.js`):
 - status zadania w kazdym dniu z historii zmian (`/changelog/bulkfetch`, pole status) - linia = zadania, ktorych status
   w danym dniu nalezy do zestawu; ponowne otwarcie zdejmuje zadanie z Done
-- Scope(t) = zadania utworzone do dnia t; wartosci miary sa biezace; zadania wyjete z zakresu nie sa widoczne wstecz
+- Scope(t) = zadania utworzone do dnia t; wartosci miary sa biezace - do pierwszej migawki (FRG-48)
+- **Migawki dzienne (FRG-48)**: `scheduledTrigger` raz dziennie -> kolejka `burnup-snapshots` -> konsument (900 s) liczy
+  kazdy zapisany burnup z dostepem aplikacji i zapisuje ledger (`ledger:<id>:meta` + czesci < 180 KB): na zadanie okresy
+  w zakresie, historia wartosci miary, os statusow. Od pierwszej migawki: zadania wyjete z zakresu zostaja w przeszlosci,
+  dodane pozniej licza sie od dnia dodania, zmiana estymacji nie zmienia przeszlosci. Pierwsza migawka od razu po zapisie
+  burnupa; zmiana zakresu / miary = nowa historia; wynik obciety (limit zadan / czasu) nie jest zapisywany; retencja 2 lata
 - os: co dzien do 62 dni, co tydzien do roku, dalej co 14 dni; okno maks. 2 lata; limit 5000 zadan / 20 s
 - burnupy w Forge storage (`burnup:<id>`); scopes: `read:jira-work`, `read:jira-user`, `storage:app`
 
