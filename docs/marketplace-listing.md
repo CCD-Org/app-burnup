@@ -62,22 +62,26 @@ Burnup Charts works for anything you can describe: everything below an Epic or I
 
 ## Vendor
 
-The app is listed under a **new Marketplace vendor** (not the hobly one). The Marketplace lists a Forge app only from the
+The app is listed under a **new Marketplace vendor** (not the hobly one): vendor 778150578, developer space
+*Martel Cloud Crations* (57d846f1-b4e4-4c29-aa8d-15bf7fcfa580). The Marketplace lists a Forge app only from the
 developer space linked to the vendor that owns the listing (the Sprint Summary listing was blocked by exactly this).
 
-1. Create the vendor (Marketplace partner profile) and a developer space linked to it.
-2. Register the app there: `forge register` in that developer space -> new app id in `manifest.yml` (`app.id`).
-   Preferred over transferring the current app (c928befb-...): a transfer needs an Atlassian support ticket (none on
-   the 1st-2nd of a month), and the current app has no customers yet - only TEST/UAT data, which a new app id leaves
-   behind (burnups are re-created once).
-3. Give the CI/CD platform's Forge account access to the new developer space (deploys run through the platform).
-4. Deploy development -> staging -> production with the new id, then create the listing from the developer console
-   (Distribute -> Marketplace).
+The current app (c928befb-57e7-4e4c-b233-4dd417d00a50) **moves** there - the app id, `manifest.yml`, installations and
+their data stay as they are.
+
+1. [x] Vendor and developer space created (a space created from the Marketplace side has no admin at first: on the
+   space home page wait for the "Complete your Developer Space setup" banner and nominate yourself admin)
+2. [x] CI/CD platform's Forge account (micpic) added to the space as **Developer**
+3. [ ] Transfer the app: developer console -> app -> Settings -> Transfer app -> the new space. Self-service; you must
+   be **Admin in both** spaces; not possible on the 1st-2nd of a month
+4. [ ] In the app (new space) give micpic the app role **Deployer** (or Admin) - without it the platform's deploys fail
+5. [ ] Deploy development -> staging -> production through the platform as usual, then create the listing from the
+   developer console (Distribute -> Marketplace)
 
 ## Before submitting
 
 - [ ] `forge eligibility -e production` reports Runs on Atlassian (development 2.5.0: eligible, checked 2027-01-01)
-- [ ] App registered in the developer space of the new vendor (see "Vendor" below)
+- [ ] App transferred to the developer space of the new vendor (see "Vendor" above)
 - [ ] Privacy policy, EULA (Atlassian standard EULA is fine), support URL and documentation page
 - [ ] Pricing set in the Marketplace, free tier 1-10 users
 - [ ] Production deployed with `licensing.enabled: true`; test a lapsed license on a non-production install
