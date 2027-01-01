@@ -84,6 +84,21 @@ function render() {
     el('text', { x: sx(t), y: M.top + ph + 20, class: 'tick', 'text-anchor': 'middle' }, grid).textContent = shortDate(t, refYear);
   }
 
+  // Monte Carlo range (FRG-52): band between the 50% and 95% dates, ticks at 50 / 85 / 95%
+  const mc = data.summary?.monteCarlo;
+  if (mc && mc.p50) {
+    const xa = Math.max(M.left, sx(dayMs(mc.p50)));
+    const xb = Math.min(M.left + pw, sx(dayMs(mc.p95 || mc.p85 || mc.p50)));
+    if (xb > xa) el('rect', { x: xa, y: M.top, width: xb - xa, height: ph, class: 'mc-band' }, svg);
+    for (const [p, d] of [['50%', mc.p50], ['85%', mc.p85], ['95%', mc.p95]]) {
+      if (!d) continue;
+      const x = sx(dayMs(d));
+      if (x < M.left || x > M.left + pw) continue;
+      el('line', { x1: x, x2: x, y1: M.top + ph - 6, y2: M.top + ph, class: 'mc-tick' }, svg);
+      el('text', { x, y: M.top + ph - 9, class: 'mc-label', 'text-anchor': 'middle' }, svg).textContent = p;
+    }
+  }
+
   // Markers: target date and today
   const marker = (date, label, klass) => {
     const x = sx(dayMs(date));

@@ -42,3 +42,40 @@ test('notes: trimmed, empty dropped', () => {
   assert.equal(n.text.length, 200);
   assert.equal(n.day, '2027-01-05');
 });
+
+// ---------- Monte Carlo (FRG-52) ----------
+import { monteCarlo, weeklyThroughput } from '../src/lib/forecast.js';
+
+test('weekly throughput: last weeks after start, reopened = 0', () => {
+  const done = { '2027-03-01': 30, '2027-02-22': 20, '2027-02-15': 22, '2027-02-08': 10, '2027-02-01': 0 };
+  const at = (d) => done[d] ?? 0;
+  assert.deepEqual(weeklyThroughput(at, '2027-02-01', '2027-03-01', 12), [10, 0, 12, 10]);
+  assert.deepEqual(weeklyThroughput(at, '2027-02-20', '2027-03-01', 12), [10]);
+});
+
+test('Monte Carlo: ordered percentiles, deterministic, chance by target, no history -> null', () => {
+  const mc = monteCarlo([5, 10, 0, 8, 12, 6], 40, '2027-03-01', '2027-04-15');
+  assert.ok(mc.p50 <= mc.p85 && mc.p85 <= mc.p95, JSON.stringify(mc));
+  assert.ok(mc.p50 > '2027-03-01');
+  assert.deepEqual(monteCarlo([5, 10, 0, 8, 12, 6], 40, '2027-03-01', '2027-04-15'), mc);
+  assert.ok(mc.chanceByTarget > 50 && mc.chanceByTarget <= 100, String(mc.chanceByTarget));
+  // constant throughput 10/week, 40 remaining -> exactly 4 weeks
+  const c = monteCarlo([10, 10, 10], 40, '2027-03-01');
+  assert.equal(c.p50, '2027-03-29');
+  assert.equal(c.p95, '2027-03-29');
+  assert.equal(monteCarlo([0, 0, 0], 40, '2027-03-01'), null);
+  assert.equal(monteCarlo([5, 5], 40, '2027-03-01'), null);
+  assert.equal(monteCarlo([5, 5, 5], 0, '2027-03-01'), null);
+});
+
+test('chart summary carries the Monte Carlo range', () => {
+  const pts = [];
+  for (let i = 0; i < 40; i += 1) {
+    const created = '2027-01-01';
+    const doneDay = i < 24 ? new Date(Date.parse('2027-01-04T00:00:00Z') + Math.floor(i / 3) * 7 * 86400000).toISOString().slice(0, 10) : null;
+    pts.push({ key: `T-${i}`, created, value: 1, estimated: true, timeline: doneDay ? [{ day: created, status: '1' }, { day: doneDay, status: '5' }] : [{ day: created, status: '1' }] });
+  }
+  const c = buildBurnup(pts, { doneStatuses: ['5'], lines: [], start: '2027-01-01', end: '2027-03-05', target: '', today: '2027-03-05' });
+  assert.ok(c.summary.monteCarlo, 'monte carlo present');
+  assert.ok(c.summary.monteCarlo.p85 >= c.summary.monteCarlo.p50);
+});

@@ -59,3 +59,8 @@ body {
 .note circle { fill: var(--ds-background-accent-purple-subtler, #DFD8FD); stroke: var(--ds-border-accent-purple, #8F7EE7); stroke-width: 1; }
 .note text { fill: var(--ds-text-accent-purple, #5E4DB2); font-size: 9px; font-weight: 700; pointer-events: none; }
 .tip-note { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--ds-border, #DCDFE4); color: var(--ds-text-accent-purple, #5E4DB2); max-width: 240px; white-space: normal; }
+
+/* Monte Carlo range (FRG-52) */
+.mc-band { fill: var(--ds-background-accent-blue-subtlest, #E9F2FF); opacity: 0.8; }
+.mc-tick { stroke: var(--ds-border-accent-blue, #1D7AFC); stroke-width: 1.5; }
+.mc-label { fill: var(--ds-text-accent-blue, #0055CC); font-size: 10px; font-weight: 600; }

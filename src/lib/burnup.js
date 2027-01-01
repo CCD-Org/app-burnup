@@ -5,6 +5,8 @@
 // "Done" is the line made of the finished statuses; forecast and ideal line are based on it.
 // Measure values are current values (Jira keeps no searchable history of estimates).
 
+import { monteCarlo, weeklyThroughput } from './forecast.js';
+
 export const DAY = 86400000;
 export const MAX_DAYS = 730;
 export const MAX_LINES = 6;
@@ -234,7 +236,9 @@ export function assemble(opts, f) {
   const remaining = round(Math.max(scope - doneNow, 0));
   const forecast = remaining === 0 ? end : velocity > 0 ? addDays(end, Math.ceil(remaining / velocity)) : null;
 
-  const horizon = [target, forecast].filter((d) => d && d > end).sort().pop();
+  // FRG-52: Monte Carlo range from the last 12 weeks of throughput (the axis reaches its 95% date)
+  const mc = monteCarlo(weeklyThroughput(doneAt, start, end), remaining, end, target);
+  const horizon = [target, forecast, mc?.p95].filter((d) => d && d > end).sort().pop();
   const limit = addDays(end, Math.max(span * 2, 56)); // how far ahead the axis may reach for target and forecast
   const future = horizon ? axis(end, horizon < limit ? horizon : limit, step).slice(1) : [];
 
@@ -265,6 +269,7 @@ export function assemble(opts, f) {
       velocityPerWeek: round(velocity * 7),
       forecast,
       onTrack: target && forecast ? forecast <= target : null,
+      monteCarlo: mc,
     },
   };
 }
