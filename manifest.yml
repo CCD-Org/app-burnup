@@ -54,6 +54,9 @@ resources:
     path: static/chart/build
 app:
   id: ari:cloud:ecosystem::app/c928befb-57e7-4e4c-b233-4dd417d00a50
+  # FRG-57: paid Marketplace app (free up to 10 users); inactive license handled in src/index.js
+  licensing:
+    enabled: true
   runtime:
     name: nodejs22.x
 permissions:
