@@ -53,11 +53,11 @@ const xml = (s) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const col = (i) => { let s = ''; for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
 
-function sheetXml(rows, boldRows) {
+function sheetXml(rows, boldRows, dateCols = new Set()) {
   const body = rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
     if (v === '' || v === null || v === undefined) return '';
     const ref = `${col(ci)}${ri + 1}`;
-    const st = boldRows.has(ri) ? ' s="1"' : '';
+    const st = boldRows.has(ri) ? ' s="1"' : (dateCols.has(ci) && typeof v === 'number' ? ' s="2"' : '');
     return typeof v === 'number' && Number.isFinite(v)
       ? `<c r="${ref}"${st}><v>${v}</v></c>`
       : `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${xml(v)}</t></is></c>`;
@@ -68,7 +68,7 @@ function sheetXml(rows, boldRows) {
     + `<sheetData>${body}</sheetData></worksheet>`;
 }
 
-/** sheets: [{ name, rows: [[...]], bold: [indeksy wierszy] }] -> Uint8Array pliku .xlsx. Wiersz 0 = naglowek (pogrubiony). */
+/** sheets: [{ name, rows: [[...]], bold: [indeksy wierszy], dateCols: [kolumny z datami jako numer seryjny Excela] }] -> Uint8Array pliku .xlsx. Wiersz 0 = naglowek (pogrubiony). */
 export function xlsx(sheets) {
   const S = sheets.map((s, i) => ({ ...s, name: xml(String(s.name).replace(/[\\/?*[\]:]/g, ' ').slice(0, 31)), i: i + 1 }));
   const f = (name, text) => ({ name, data: enc.encode(text) });
@@ -89,13 +89,15 @@ export function xlsx(sheets) {
       + S.map((s) => `<Relationship Id="rId${s.i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${s.i}.xml"/>`).join('')
       + `<Relationship Id="rId${S.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`),
     f('xl/styles.xml', `${head}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+      + '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></numFmts>'
       + '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
       + '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
       + '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
       + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-      + '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+      + '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+      + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
       + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
       + '</styleSheet>'),
-    ...S.map((s) => f(`xl/worksheets/sheet${s.i}.xml`, sheetXml(s.rows, new Set([0, ...(s.bold || [])])))),
+    ...S.map((s) => f(`xl/worksheets/sheet${s.i}.xml`, sheetXml(s.rows, new Set([0, ...(s.bold || [])]), new Set(s.dateCols || [])))),
   ]);
 }

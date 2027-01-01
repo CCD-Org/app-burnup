@@ -48,4 +48,4 @@ export function burnupSheets({ name, data, issues = [], summaries = {}, changes 
   return sheets;
 }
 
-export const fileName = (name, day) => `burnup-${String(name || 'chart').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'chart'}-${day}.xlsx`;
+export const fileName = (name, day, ext = 'xlsx') => `burnup-${String(name || 'chart').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 60) || 'chart'}-${day}.${ext}`;

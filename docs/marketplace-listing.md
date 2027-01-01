@@ -22,7 +22,7 @@ fill in the vendor details, links and screenshots before submitting.
 2. **Real scope history, not a guess** - daily snapshots keep issues that left the scope in the past and keep old
    estimates. A day-by-day scope log shows exactly what was added, removed or re-estimated.
 3. **Plan vs reality** - freeze a baseline, add notes for events, and see the predicted date with an 85% Monte Carlo
-   range and the chance of hitting your target. Export everything to Excel.
+   range and the chance of hitting your target. Export everything to Excel, or the chart to PowerPoint as a native, editable chart.
 
 ## Description
 
@@ -38,6 +38,7 @@ Burnup Charts works for anything you can describe: everything below an Epic or I
 - Forecasts: current velocity and Monte Carlo (2,000 simulations from the last 12 weeks of throughput)
 - Dashboard widget for the new Jira dashboards, refreshed at most hourly
 - Excel export: summary, chart data, issues, scope changes and notes
+- PowerPoint export: native, editable chart (data inside, restyle in PowerPoint) and a summary slide
 
 ## Data and privacy (for the listing's Privacy & Security tab)
 
@@ -57,7 +58,7 @@ Burnup Charts works for anything you can describe: everything below an Epic or I
 3. Editor: scope below an Epic, measure story points, status lines
 4. Sharing like filters (users, groups, projects)
 5. Dashboard with two burnup widgets
-6. Excel export opened (Summary and Scope changes sheets)
+6. Excel export opened (Summary and Scope changes sheets); PowerPoint slide with the editable chart
 
 ## Vendor
 

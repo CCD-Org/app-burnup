@@ -4,6 +4,7 @@ import { events, view } from '@forge/bridge';
 import { byLine, dateTicks, dayMs, niceTicks, shortDate, stepArea, stepPath, valueAt } from './scale';
 import { burnupSheets, fileName } from './sheets';
 import { xlsx } from './xlsx';
+import { burnupPptx } from './pptx';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const BASE_CLASS = { Scope: 'c-scope', Done: 'c-done', Ideal: 'c-ideal', Forecast: 'c-forecast', Baseline: 'c-baseline' };
@@ -66,10 +67,17 @@ function render() {
     html('span', '', item, l);
   }
   if (data.exportable) {
-    const btn = html('button', 'export', legend, exportState.busy ? 'Preparing...' : 'Export to Excel');
+    const group = html('span', 'export-group', legend);
+    html('span', 'export-label', group, 'Export');
+    const btn = html('button', 'export', group, exportState.busy ? 'Preparing...' : 'Excel');
     btn.type = 'button';
     btn.disabled = exportState.busy;
+    btn.title = 'Summary, chart data, issues, scope changes and notes (.xlsx)';
     btn.addEventListener('click', requestExport);
+    const ppt = html('button', 'export', group, 'PowerPoint');
+    ppt.type = 'button';
+    ppt.title = 'Editable chart and summary slide (.pptx)';
+    ppt.addEventListener('click', exportPptx);
     if (exportState.error) html('span', 'export-error', legend, exportState.error);
   }
 
@@ -214,6 +222,17 @@ function onExportData(msg) {
   exportState.for = current;
   download();   // after the host's reply; if the browser blocks it, the next click on the button saves the same file
   render();
+}
+
+// ---------- PowerPoint export (FRG-54): everything needed is in the chart data - saved straight from the click ----------
+function exportPptx() {
+  if (!current) return;
+  const bytes = burnupPptx({ name: current.name, data: current });
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = fileName(current.name, current.today, 'pptx');
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 async function main() {
