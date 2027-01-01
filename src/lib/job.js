@@ -6,7 +6,7 @@
 import { normaliseConfig } from './burnup.js';
 import { collect, updatedCount } from './jira-data.js';
 import {
-  HOUR_MS, addChanges, packHist, unpackHist, decodeMembers, diffMembers, emptyDiff, encodeMembers, historyKey, newHistory, projectsOf, recordDay, totalsOn,
+  CHANGE_MONTHS, HOUR_MS, addChanges, monthsBack, packHist, unpackHist, decodeMembers, diffMembers, emptyDiff, encodeMembers, historyKey, newHistory, projectsOf, recordDay, totalsOn,
 } from './history.js';
 import { PREFIX } from './store.js';
 import { buildBurnup } from './burnup.js';
@@ -52,7 +52,10 @@ export async function snapshotJob({ kv, rq, id, now = Date.now(), quick = false,
       const diff = diffMembers(decodeMembers(prevRaw), points);
       if (!emptyDiff(diff)) {
         const mk = `changes:${id}:${day.slice(0, 7)}`;
-        await kv.set(mk, addChanges(await kv.get(mk), day, diff));
+        const month = await kv.get(mk);
+        // first change of a month: the month that left the retention window goes
+        if (!month) await kv.delete(`changes:${id}:${monthsBack(day, CHANGE_MONTHS + 1)[CHANGE_MONTHS]}`);
+        await kv.set(mk, addChanges(month, day, diff));
       }
     }
   }

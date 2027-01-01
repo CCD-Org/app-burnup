@@ -4,6 +4,7 @@ import ForgeReconciler, {
   User, xcss,
 } from '@forge/react';
 import { BurnupChart, BurnupEditor, Errors, ShareEditor, call, emptyBurnup, niceDate } from './components';
+import { ScopeLog } from './scope-log';
 
 // Apps > Burnups: the user's own burnups and burnups shared with them, laid out like Jira's Filters directory.
 const PAGE = xcss({ paddingBlockEnd: 'space.400' });
@@ -88,6 +89,7 @@ const App = () => {
           />
           {error && <Errors errors={[error]} />}
           <BurnupChart id={b.id} />
+          <ScopeLog id={b.id} />
         </Stack>
       </Box>
     );

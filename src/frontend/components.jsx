@@ -10,7 +10,7 @@ import { chartFromHistory, unpackHist } from '../lib/history';
 
 // FRG-48: the chart is computed here, in the browser, as the viewer (no Forge function compute); the widget draws the
 // stored daily totals (getEmbedded) - Jira is not called per widget view.
-const browserJira = jiraClient(requestJira);
+export const browserJira = jiraClient(requestJira);
 const todayUtc = () => new Date().toISOString().slice(0, 10);
 
 async function loadChart({ id, config, embedded }) {
@@ -39,7 +39,7 @@ const CARD = xcss({ paddingBlock: 'space.100' });
 const WIDE = xcss({ minWidth: '320px' });
 const FIGURE = xcss({ minWidth: '120px' });
 
-const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+export const fmt = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const niceDate = (d) => (d ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : '');
 

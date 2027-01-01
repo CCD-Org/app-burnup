@@ -5,6 +5,7 @@
 //   members:<id>         scope membership "KEY=value,..." - written only when it changes
 //   changes:<id>:<YYYY-MM> day-by-day scope changes (FRG-49) - written only on days with changes
 import { scopeSummary } from './burnup.js';
+import { CHANGE_MONTHS, monthsBack } from './history.js';
 
 export const PREFIX = 'burnup:';
 export const INDEX_PART_CHARS = 180000;   // KVS value limit 240 KiB
@@ -43,7 +44,9 @@ export async function updateIndex(kv, b, rebuild, remove = false) {
   await saveIndex(kv, remove ? rest : [...rest, indexEntry(b)]);
 }
 
-export async function deleteHistory(kv, id) {
+/** Totals and membership (new history); withChanges: also the change log (burnup deleted). */
+export async function deleteHistory(kv, id, withChanges = false, today = new Date().toISOString().slice(0, 10)) {
   await kv.delete(`hist:${id}`);
   await kv.delete(`members:${id}`);
+  if (withChanges) for (const m of monthsBack(today, CHANGE_MONTHS + 1)) await kv.delete(`changes:${id}:${m}`);
 }
