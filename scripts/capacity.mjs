@@ -191,9 +191,9 @@ async function measureList(burnups) {
 // refreshHours: hours a day in which the widget is viewed (each may queue one quick refresh); changedShare: share of those
 // hours with an update in the scope's projects (unchanged = one count call, only the time stored)
 export const SCENARIOS = [
-  { name: 'small', issueViews: 5, burnups: 10, issues: 300, appViews: 5, widgetViews: 10, macroViews: 10, pageOpens: 20, refreshHours: 8, changedShare: 0.5 },
-  { name: 'medium', issueViews: 10, burnups: 50, issues: 1000, appViews: 10, widgetViews: 30, macroViews: 30, pageOpens: 100, refreshHours: 10, changedShare: 0.8 },
-  { name: 'large', issueViews: 20, burnups: 200, issues: 3000, appViews: 10, widgetViews: 50, macroViews: 50, pageOpens: 300, refreshHours: 12, changedShare: 1 },
+  { name: 'small', issueViews: 2, burnups: 10, issues: 300, appViews: 5, widgetViews: 10, macroViews: 10, pageOpens: 20, refreshHours: 8, changedShare: 0.5 },
+  { name: 'medium', issueViews: 5, burnups: 50, issues: 1000, appViews: 10, widgetViews: 30, macroViews: 30, pageOpens: 100, refreshHours: 10, changedShare: 0.8 },
+  { name: 'large', issueViews: 10, burnups: 200, issues: 3000, appViews: 10, widgetViews: 50, macroViews: 50, pageOpens: 300, refreshHours: 12, changedShare: 1 },
 ];
 
 const KEYS = ['gbs', 'readBytes', 'readRounded', 'writeBytes', 'writeRounded'];
@@ -203,7 +203,7 @@ export function monthly(sc, m, list) {
   const refreshes = Math.min(sc.refreshHours, sc.widgetViews);
   const perBurnupDay = (k) => m.daily[k] + refreshes * (sc.changedShare * m.quickChanged[k] + (1 - sc.changedShare) * m.quickSame[k])
     + sc.widgetViews * m.widget[k] + sc.appViews * m.app[k] + (sc.macroViews || 0) * m.macro[k]
-    // FRG-61 issue view panel: burnupsForIssue + the chart as in the widget
+    // FRG-61 issue glance: clicks on "Burnup" (opening an issue costs nothing) - burnupsForIssue + the chart as in the widget
     + (sc.issueViews || 0) * (m.panel[k] + m.widget[k]);
   const trigger = { gbs: MEMORY_GB * (OVERHEAD_S + 0.05 * Math.ceil(sc.burnups / 50)), readBytes: list.readBytes, readRounded: list.readRounded, writeBytes: 0, writeRounded: 0 };
   const out = {};

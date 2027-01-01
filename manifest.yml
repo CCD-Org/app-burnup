@@ -25,8 +25,9 @@ modules:
       edit:
         resource: widget-edit
         render: native
-  jira:issueContext:
-    # FRG-61: only on issues a burnup tracks - the app property 'burnup-issues' lists them (written by the Jira side)
+  jira:issueGlance:
+    # FRG-61: "Burnup" button in the issue details, only on issues a burnup tracks (app property 'burnup-issues');
+    # the chart loads only when the button is clicked (issue glance panel) - opening an issue costs no app calls
     - key: burnup-issue
       title: Burnup
       label: Burnup
