@@ -8,6 +8,18 @@ import { historyKey } from './history.js';
 export const PROPERTY_CHARS = 32768;          // Jira app property value limit
 export const MIRROR_PREFIX = 'burnup-';
 export const MIRROR_INDEX = 'burnup-index';
+// FRG-61: { "CCD-18": ["id1", "id2"], ... } - issues tracked by a burnup and their burnups; the issue view panel's
+// display condition (Jira expression) and its resolver read it - a panel view reads only that issue's burnups
+export const TRACKED_ISSUES = 'burnup-issues';
+
+/** Index entries -> tracked issue keys with their burnup ids (fits the property: roughly 1000 issues). */
+export function trackedIssues(entries) {
+  const map = {};
+  for (const e of entries) if (e.top && /^[A-Z][A-Z0-9_]*-\d+$/.test(e.top)) (map[e.top] = map[e.top] || []).push(e.id);
+  const keys = Object.keys(map);
+  while (JSON.stringify(map).length > PROPERTY_CHARS && keys.length) delete map[keys.pop()];
+  return map;
+}
 export const mirrorKey = (id) => `${MIRROR_PREFIX}${String(id).replace(/[^a-z0-9]/gi, '')}`;
 const fits = (doc) => JSON.stringify(doc).length <= PROPERTY_CHARS;
 

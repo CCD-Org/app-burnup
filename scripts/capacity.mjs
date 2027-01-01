@@ -167,8 +167,13 @@ export async function measure(n) {
   const mc = await timed(async () => JSON.parse(copy));
   const macro = cost({ calls: 3, latencyMs: 3 * LATENCY_MS.other }, kv, mc.cpuS);
 
+  // FRG-61 issue panel: burnupsForIssue reads the tracked-issues property (Jira) and this issue's burnup (KVS), /myself
+  kv.reset();
+  const ip = await timed(async () => { await kv.get(`burnup:${DOC.id}`); });
+  const panel = cost({ calls: 2, latencyMs: 2 * LATENCY_MS.other }, kv, ip.cpuS);
+
   const size = (k) => Buffer.byteLength(JSON.stringify(kv.map.get(k) ?? null));
-  return { n, daily, quickSame, quickChanged, widget, app, macro, copyChars: copy.length, backfill,
+  return { n, daily, quickSame, quickChanged, widget, app, macro, panel, copyChars: copy.length, backfill,
     histBytes: size(`hist:${DOC.id}`), membersBytes: size(`members:${DOC.id}`), docBytes: size(`burnup:${DOC.id}`) };
 }
 
@@ -186,9 +191,9 @@ async function measureList(burnups) {
 // refreshHours: hours a day in which the widget is viewed (each may queue one quick refresh); changedShare: share of those
 // hours with an update in the scope's projects (unchanged = one count call, only the time stored)
 export const SCENARIOS = [
-  { name: 'small', burnups: 10, issues: 300, appViews: 5, widgetViews: 10, macroViews: 10, pageOpens: 20, refreshHours: 8, changedShare: 0.5 },
-  { name: 'medium', burnups: 50, issues: 1000, appViews: 10, widgetViews: 30, macroViews: 30, pageOpens: 100, refreshHours: 10, changedShare: 0.8 },
-  { name: 'large', burnups: 200, issues: 3000, appViews: 10, widgetViews: 50, macroViews: 50, pageOpens: 300, refreshHours: 12, changedShare: 1 },
+  { name: 'small', issueViews: 5, burnups: 10, issues: 300, appViews: 5, widgetViews: 10, macroViews: 10, pageOpens: 20, refreshHours: 8, changedShare: 0.5 },
+  { name: 'medium', issueViews: 10, burnups: 50, issues: 1000, appViews: 10, widgetViews: 30, macroViews: 30, pageOpens: 100, refreshHours: 10, changedShare: 0.8 },
+  { name: 'large', issueViews: 20, burnups: 200, issues: 3000, appViews: 10, widgetViews: 50, macroViews: 50, pageOpens: 300, refreshHours: 12, changedShare: 1 },
 ];
 
 const KEYS = ['gbs', 'readBytes', 'readRounded', 'writeBytes', 'writeRounded'];
@@ -197,7 +202,9 @@ const KEYS = ['gbs', 'readBytes', 'readRounded', 'writeBytes', 'writeRounded'];
 export function monthly(sc, m, list) {
   const refreshes = Math.min(sc.refreshHours, sc.widgetViews);
   const perBurnupDay = (k) => m.daily[k] + refreshes * (sc.changedShare * m.quickChanged[k] + (1 - sc.changedShare) * m.quickSame[k])
-    + sc.widgetViews * m.widget[k] + sc.appViews * m.app[k] + (sc.macroViews || 0) * m.macro[k];
+    + sc.widgetViews * m.widget[k] + sc.appViews * m.app[k] + (sc.macroViews || 0) * m.macro[k]
+    // FRG-61 issue view panel: burnupsForIssue + the chart as in the widget
+    + (sc.issueViews || 0) * (m.panel[k] + m.widget[k]);
   const trigger = { gbs: MEMORY_GB * (OVERHEAD_S + 0.05 * Math.ceil(sc.burnups / 50)), readBytes: list.readBytes, readRounded: list.readRounded, writeBytes: 0, writeRounded: 0 };
   const out = {};
   for (const k of KEYS) out[k] = DAYS * (sc.burnups * perBurnupDay(k) + sc.pageOpens * list[k] + trigger[k]);
@@ -227,7 +234,7 @@ export async function report(budget = 1, only = null) {
   console.log(`Forge free allowance per month: ${FREE.gbs.toLocaleString()} GB-s, KVS reads ${mb(FREE.readBytes)}, writes ${mb(FREE.writeBytes)}`);
   console.log(`Assumptions: ${MEMORY_GB * 1024} MB memory, Jira latency ${JSON.stringify(LATENCY_MS)} ms, ${OVERHEAD_S} s overhead/invocation, ${DAYS} days\n`);
   for (const { sc, m, u, worst } of rows) {
-    console.log(`${sc.name}: ${sc.burnups} burnups x ${sc.issues} issues, ${sc.appViews} app + ${sc.widgetViews} widget + ${sc.macroViews} Confluence views/day per burnup, ${sc.pageOpens} page opens/day, quick refresh in ${sc.refreshHours} h/day (${sc.changedShare * 100}% with changes)`);
+    console.log(`${sc.name}: ${sc.burnups} burnups x ${sc.issues} issues, ${sc.appViews} app + ${sc.widgetViews} widget + ${sc.macroViews} Confluence + ${sc.issueViews} issue panel views/day per burnup, ${sc.pageOpens} page opens/day, quick refresh in ${sc.refreshHours} h/day (${sc.changedShare * 100}% with changes)`);
     console.log(`  per burnup: daily run     ${op(m.daily)}`);
     console.log(`              quick, changed ${op(m.quickChanged)}`);
     console.log(`              quick, same    ${op(m.quickSame)}`);

@@ -25,6 +25,19 @@ modules:
       edit:
         resource: widget-edit
         render: native
+  jira:issueContext:
+    # FRG-61: only on issues a burnup tracks - the app property 'burnup-issues' lists them (written by the Jira side)
+    - key: burnup-issue
+      title: Burnup
+      label: Burnup
+      description: Burnup chart of this issue (Apps > Burnups).
+      icon: resource:icons;burnup.svg
+      resource: issue-panel
+      resolver:
+        function: resolver
+      render: native
+      displayConditions:
+        jiraExpression: "app.properties['burnup-issues'] != null && app.properties['burnup-issues'][issue.key] != null"
   macro:
     - key: burnup-macro
       title: Burnup chart
@@ -61,6 +74,8 @@ resources:
     path: src/frontend/widget-edit.jsx
   - key: macro
     path: src/frontend/macro.jsx
+  - key: issue-panel
+    path: src/frontend/issue-panel.jsx
   - key: icons
     path: icons
   - key: chart

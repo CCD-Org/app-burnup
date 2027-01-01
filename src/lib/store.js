@@ -35,12 +35,16 @@ export async function saveIndex(kv, entries) {
 }
 
 /** Index entry = what the list and sharing checks need (the full burnup is read when it is opened). */
-export const indexEntry = (b) => ({ id: b.id, name: b.name, owner: b.owner, scope: scopeSummary(b.config.scope), share: b.share, updated: b.updated });
+// top (FRG-61): the issue a burnup tracks ("everything below CCD-18"), null for JQL scopes - for the issue view panel
+export const indexEntry = (b) => ({ id: b.id, name: b.name, owner: b.owner, scope: scopeSummary(b.config.scope), share: b.share, updated: b.updated,
+  top: b.config.scope.type === 'issue' ? b.config.scope.issueKey : null });
+/** Index written before FRG-61 (no top): rebuilt once from the burnups. */
+export const indexCurrent = (list) => Array.isArray(list) && list.every((e) => 'top' in e);
 
 /** Put (or with remove: drop) one burnup in the index. rebuild() -> all burnups, used when the index does not exist yet. */
 export async function updateIndex(kv, b, rebuild, remove = false) {
   const list = (await loadIndex(kv)) || (await rebuild());
-  const rest = list.filter((e) => e.id !== b.id);
+  const rest = list.filter((e) => e.id !== b.id).map((e) => (e.config ? indexEntry(e) : e));
   await saveIndex(kv, remove ? rest : [...rest, indexEntry(b)]);
 }
 

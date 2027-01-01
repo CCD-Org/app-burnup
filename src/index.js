@@ -9,8 +9,8 @@ import {
 import { CHANGE_MONTHS, HOUR_MS, changeRows, historyKey, monthsBack } from './lib/history';
 import { snapshotJob } from './lib/job';
 import { MAX_BASELINES, MAX_NOTES, addItem, normaliseBaseline, normaliseNote, removeItem } from './lib/plan';
-import { PREFIX, deleteHistory, indexEntry, loadIndex, saveIndex, updateIndex } from './lib/store';
-import { MIRROR_INDEX, deleteMirror, getMirror, mirrorDoc, mirrorIndex, mirrorKey, putMirror, viewerAsApp } from './lib/mirror';
+import { PREFIX, deleteHistory, indexCurrent, indexEntry, loadIndex, saveIndex, updateIndex } from './lib/store';
+import { MIRROR_INDEX, TRACKED_ISSUES, deleteMirror, getMirror, mirrorDoc, mirrorIndex, mirrorKey, putMirror, trackedIssues, viewerAsApp } from './lib/mirror';
 
 // FRG-48 (v2, sized with scripts/capacity.mjs for the Forge free tier): charts are computed in the browser (requestJira as
 // the viewer - no function compute); the server stores burnups and daily totals. Scheduled trigger (daily) and the widget
@@ -105,10 +105,10 @@ const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slic
 /** All burnups from the index (built from storage once, when it does not exist yet). */
 async function burnupList() {
   const list = await loadIndex(kvs);
-  if (list) return list;
-  const all = await allBurnups();
-  await saveIndex(kvs, all.map(indexEntry));
-  return all;
+  if (indexCurrent(list)) return list;
+  const entries = (await allBurnups()).map(indexEntry);
+  await saveIndex(kvs, entries);
+  return entries;
 }
 const indexPut = (b) => updateIndex(kvs, b, allBurnups);
 const indexDrop = (b) => updateIndex(kvs, b, allBurnups, true);
@@ -123,7 +123,11 @@ async function mirror(id) {
   } catch (e) { console.error(`mirror ${id}: ${e.message}`); }
 }
 async function mirrorList() {
-  try { await putMirror(appJira, MIRROR_INDEX, mirrorIndex(await burnupList())); } catch (e) { console.error(`mirror index: ${e.message}`); }
+  try {
+    const list = await burnupList();
+    await putMirror(appJira, MIRROR_INDEX, mirrorIndex(list));
+    await putMirror(appJira, TRACKED_ISSUES, trackedIssues(list));   // FRG-61: which issues show the issue view panel
+  } catch (e) { console.error(`mirror index: ${e.message}`); }
 }
 const mirrorAll = (id, withIndex = true) => Promise.all([mirror(id), withIndex ? mirrorList() : null]);
 
@@ -331,6 +335,23 @@ define('getEmbedded', async ({ payload, context }) => {
     const baselines = b.baselines || [];
     return { name: b.name, config: { start: config.start, end: config.end, target: config.target }, hist: valid ? hist : null,
       baseline: baselines[baselines.length - 1] || null, notes: b.notes || [] };
+  } catch (e) { return fail(e); }
+});
+
+// ---------- issue view panel (FRG-61) ----------
+
+/** Burnups tracking this issue (top issue of the scope): those shared with the viewer, and how many are not. */
+define('burnupsForIssue', async ({ context }) => {
+  try {
+    const key = context?.extension?.issue?.key;
+    if (!key) return { burnups: [], hidden: 0 };
+    // ids from the tracked-issues property (one Jira call), then only those burnups from storage
+    const ids = ((await getMirror(appJira, TRACKED_ISSUES)) || {})[key] || [];
+    const tracking = (await Promise.all(ids.slice(0, 20).map((id) => kvs.get(`${PREFIX}${id}`))))
+      .filter((b) => b && b.config?.scope?.type === 'issue' && b.config.scope.issueKey === key);
+    const viewer = await viewerOf(context.accountId, tracking);
+    const visible = tracking.filter((b) => canView(b, viewer)).sort((a, b) => a.name.localeCompare(b.name));
+    return { burnups: visible.map((b) => ({ id: b.id, name: b.name })), hidden: tracking.length - visible.length };
   } catch (e) { return fail(e); }
 });
 
