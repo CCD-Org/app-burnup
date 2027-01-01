@@ -276,7 +276,10 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
           {s.extra.map((l) => <Figure key={l.name} label={l.name} value={fmt(l.value)} />)}
           <Figure label="Scope change" value={`${s.scopeChange >= 0 ? '+' : ''}${fmt(s.scopeChange)}`} hint={`Since ${niceDate(data.start)}`} />
           <Figure label="Velocity / week" value={fmt(s.velocityPerWeek)} hint="Done line, average of the last 4 weeks" />
-          <Figure label="Predicted" value={forecast} hint="At the current velocity" />
+          <Figure label="Predicted" value={forecast} hint="At the current velocity (average of the last 4 weeks)" />
+          {s.monteCarlo && <Figure label="85% likely by" value={niceDate(s.monteCarlo.p85)}
+            hint={`Monte Carlo: ${s.monteCarlo.runs} simulations from the last ${s.monteCarlo.weeks} weeks of throughput. 50%: ${niceDate(s.monteCarlo.p50)}, 95%: ${s.monteCarlo.p95 ? niceDate(s.monteCarlo.p95) : 'over 5 years'}.`} />}
+          {s.monteCarlo && s.monteCarlo.chanceByTarget !== null && <Figure label="Chance by target" value={`${s.monteCarlo.chanceByTarget}%`} hint="Share of simulations that finish by the target date" />}
           {data.target && <Figure label="Target" value={niceDate(data.target)} />}
           {s.baseline && <Figure label="Scope vs baseline" value={`${s.baseline.scopeChange >= 0 ? '+' : ''}${fmt(s.baseline.scopeChange)}${s.baseline.scopePercent !== null ? ` (${s.baseline.scopePercent >= 0 ? '+' : ''}${s.baseline.scopePercent}%)` : ''}`} hint={`Against ${s.baseline.name} of ${niceDate(s.baseline.day)}`} />}
           {s.baseline && s.baseline.end && <Figure label="Vs baseline plan" value={slipText(s.baseline.slipDays)} hint={`Predicted date against ${niceDate(s.baseline.end)} planned in ${s.baseline.name}`} />}
