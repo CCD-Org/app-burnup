@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canView, normaliseConfig } from '../src/lib/burnup.js';
 import { historyKey } from '../src/lib/history.js';
-import { PROPERTY_CHARS, mirrorDoc, mirrorIndex, mirrorKey, viewerAsApp } from '../src/lib/mirror.js';
+import { PROPERTY_CHARS, getMirror, mirrorDoc, mirrorIndex, mirrorKey, propertyValue, viewerAsApp } from '../src/lib/mirror.js';
 
 const config = normaliseConfig({ scope: { type: 'issue', issueKey: 'A-1', levels: [0] }, doneStatuses: ['5'], target: '2027-03-01' }).config;
 const burnup = (extra = {}) => ({ id: 'abc123', name: 'Release', owner: 'owner-1', config, share: { everyone: false, users: [], groups: [{ id: 'g1', name: 'Team' }], projects: [{ id: '100', key: 'PORT', name: 'Portal' }] },
@@ -54,4 +54,13 @@ test('viewer asked as the app: groups and browse permission on shared projects',
   assert.equal(canView(d, await viewerAsApp(rq, undefined, [d])), false, 'anonymous Confluence viewer sees nothing');
   assert.equal(canView(d, await viewerAsApp(rq, 'bad id&x=1', [d])), false);
   assert.ok(calls.every((c) => !c.includes('&x=1')));
+});
+
+test('property value: JSON string from Jira parsed, object passes, broken -> null', async () => {
+  assert.deepEqual(propertyValue({ key: 'k', value: '{"FRG-47":["a"]}' }), { 'FRG-47': ['a'] });
+  assert.deepEqual(propertyValue({ key: 'k', value: { a: 1 } }), { a: 1 });
+  assert.equal(propertyValue({ key: 'k', value: '{bad' }), null);
+  assert.equal(propertyValue({}), null);
+  assert.deepEqual(await getMirror(async () => ({ key: 'burnup-index', value: '{"v":1,"burnups":[]}' }), 'burnup-index'), { v: 1, burnups: [] });
+  assert.equal(await getMirror(async () => { throw new Error('404'); }, 'x'), null);
 });

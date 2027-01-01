@@ -365,7 +365,7 @@ define('burnupsForIssue', async ({ context }) => {
     let ids = tracked?.[key] || [];
     if (!ids.length) {
       ids = (await burnupList()).filter((b) => b.top === key).map((b) => b.id);
-      console.log(`issue panel ${key}: property ${tracked ? `has ${Object.keys(tracked).length} issues, not this one` : 'not readable'}; index: ${ids.length} burnups`);
+      console.log(`issue panel ${key}: property ${tracked ? `(${typeof tracked}) without this issue` : 'not readable'}; index: ${ids.length} burnups`);
     }
     const tracking = (await Promise.all(ids.slice(0, 20).map((id) => kvs.get(`${PREFIX}${id}`))))
       .filter((b) => b && b.config?.scope?.type === 'issue' && b.config.scope.issueKey === key);
