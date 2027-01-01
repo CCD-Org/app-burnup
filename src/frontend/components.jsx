@@ -9,6 +9,7 @@ import { advancedChanges, levelsLabel, normaliseConfig } from '../lib/burnup';
 import { BROWSER_BUDGET_MS, compute, jiraClient } from '../lib/jira-data';
 import { chartFromHistory, unpackHist } from '../lib/history';
 import { withBaseline } from '../lib/plan';
+import { timeText } from '../lib/time';
 
 // FRG-48: the chart is computed here, in the browser, as the viewer (no Forge function compute); the widget draws the
 // stored daily totals (getEmbedded) - Jira is not called per widget view.
@@ -308,6 +309,16 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
           )}
         </Inline>
         <ProgressBar value={s.scope ? s.done / s.scope : 0} appearance={s.remaining === 0 ? 'success' : 'default'} ariaLabel="Done of scope" />
+        {timeText(data.time) && (
+          // FRG-62: logged work beside the burnup; against the planned cost when a field is chosen
+          <Stack space="space.050">
+            <Inline space="space.100" alignBlock="center" spread="space-between">
+              <Text size="small">{`Time: ${timeText(data.time)}`}</Text>
+              {data.time.used !== null && data.time.used > 100 && <Lozenge appearance="removed">Over budget</Lozenge>}
+            </Inline>
+            {data.time.planned ? <ProgressBar value={Math.min(1, data.time.logged / data.time.planned)} appearance={data.time.used > 100 ? 'danger' : 'default'} ariaLabel="Logged of planned time" /> : null}
+          </Stack>
+        )}
       </Stack>
       {!compact && (
         <Stack space="space.100">
@@ -372,6 +383,7 @@ export const emptyBurnup = (meta) => ({
     doneStatuses: meta?.defaultDone || [],
     lines: [],
     start: '', end: '', target: '',
+    cost: { fieldId: '', hoursPerDay: 8 },
   },
 });
 
@@ -439,6 +451,7 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
     changed.includes('Done statuses') ? `Done = ${cfg.doneStatuses.length} chosen statuses` : 'Done = Jira\'s Done statuses',
     cfg.lines.length ? `${cfg.lines.length} status line${cfg.lines.length > 1 ? 's' : ''}` : null,
     cfg.start || cfg.end ? `${cfg.start || 'first issue'} - ${cfg.end || 'today'}` : 'whole history',
+    cfg.cost?.fieldId ? `planned cost: ${fieldOptions.find((o) => o.value === cfg.cost.fieldId)?.label || cfg.cost.fieldId}` : 'logged time summed',
   ].filter(Boolean).join(' · ');
 
   return (
@@ -538,6 +551,23 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
                   <Textfield id="b-unest" type="number" width={80} value={String(cfg.unestimated)} onChange={(e) => set({ unestimated: e.target.value })} />
                 </Inline>
               )}
+            </Stack>
+          </Box>
+
+          <Box xcss={CARD}>
+            <Stack space="space.150">
+              <Heading size="small" as="h3">Time (logged vs planned)</Heading>
+              <Box xcss={WIDE}>
+                <Select inputId="b-cost" isClearable options={fieldOptions} placeholder="Planned cost field (days) - optional"
+                  value={fieldOptions.find((o) => o.value === (cfg.cost?.fieldId || '')) || null}
+                  onChange={(o) => set({ cost: { ...(cfg.cost || { hoursPerDay: 8 }), fieldId: o?.value || '' } })} />
+              </Box>
+              <Inline space="space.100" alignBlock="center">
+                <Label labelFor="b-hours">Hours per day</Label>
+                <Textfield id="b-hours" type="number" width={80} value={String(cfg.cost?.hoursPerDay ?? 8)}
+                  onChange={(e) => set({ cost: { ...(cfg.cost || { fieldId: '' }), hoursPerDay: e.target.value } })} />
+              </Inline>
+              <Text size="small" color="color.text.subtle">Work logged on the top issue and everything below it is always summed up (in days). With a planned cost field, the value on the top issue is the budget - or, when it is empty, the sum over the issues below it.</Text>
             </Stack>
           </Box>
 

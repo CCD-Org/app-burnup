@@ -2,6 +2,7 @@
 // strings built only from validated values (issue keys checked by normaliseConfig, ids numeric) - index.js wraps them.
 import { buildBurnup, chunk, childrenJql, keyList, levelOf, measureFieldIds, measureValue, statusTimeline, toDay } from './burnup.js';
 import { applyHistory } from './history.js';
+import { timeFields, timeTotals } from './time.js';
 
 export const MAX_ISSUES = 5000;
 export const MAX_DEPTH = 6;          // without a level choice (burnups saved before FRG-59)
@@ -50,9 +51,9 @@ async function scopeIssues(rq, scope, fields, budget) {
   if (scope.type === 'jql') {
     await validate(rq, scope.jql);
     const r = await search(rq, scope.jql, fields, budget);
-    return { issues: keep(r.issues), truncated: r.truncated };
+    return { issues: keep(r.issues), truncated: r.truncated, all: r.issues, top: null };
   }
-  const top = await rq('GET', `/rest/api/3/issue/${scope.issueKey}?fields=summary,issuetype`).catch(() => null);
+  const top = await rq('GET', `/rest/api/3/issue/${scope.issueKey}?fields=${['summary', 'issuetype', ...fields.filter((f) => /^(timespent|aggregatetimespent|customfield_\d+)$/.test(f))].join(',')}`).catch(() => null);
   if (!top) throw new Error(`Issue ${scope.issueKey} does not exist or you cannot see it.`);
   if (scope.filterJql) await validate(rq, scope.filterJql);
   const lowest = levels ? Math.min(...levels) : -1;
@@ -75,7 +76,8 @@ async function scopeIssues(rq, scope, fields, budget) {
     }
     level = next;
   }
-  let issues = keep([...found.values()]);
+  const all = [...found.values()];
+  let issues = keep(all);
   if (scope.filterJql && issues.length) {
     const keep = new Set();
     for (const part of chunk(issues.map((i) => i.key), 100)) {
@@ -84,7 +86,7 @@ async function scopeIssues(rq, scope, fields, budget) {
     }
     issues = issues.filter((i) => keep.has(i.key));
   }
-  return { issues, truncated };
+  return { issues, truncated, all, top };
 }
 
 async function statusHistories(rq, issues) {
@@ -113,7 +115,11 @@ export async function collect(config, rq, budgetMs = TIME_BUDGET_MS, withHistory
   const allFields = await rq('GET', `/rest/api/3/field`);
   const fieldIds = measureFieldIds(config.measure, allFields);
   if (config.measure.type === 'storyPoints' && !fieldIds.length) throw new Error('No story point field on this site - use a custom field.');
-  const { issues, truncated } = await scopeIssues(rq, config.scope, ['created', 'status', 'resolutiondate', 'issuetype', ...fieldIds], budget);
+  const { issues, truncated, all, top } = await scopeIssues(rq, config.scope,
+    ['created', 'status', 'resolutiondate', 'issuetype', ...fieldIds, ...timeFields(config.cost)], budget);
+  // FRG-62: logged work / planned cost; sub-tasks searched = a JQL result with sub-tasks, or the hierarchy switch
+  const withSubtasks = config.scope.type === 'jql' ? all.some((i) => i.fields?.issuetype?.subtask) : config.scope.includeSubtasks;
+  const time = timeTotals({ top, all, withSubtasks, fieldId: config.cost?.fieldId, hoursPerDay: config.cost?.hoursPerDay });
   const histories = withHistory && issues.length ? await statusHistories(rq, issues) : new Map();
   const points = issues.map((i) => ({
     key: i.key,
@@ -126,7 +132,7 @@ export async function collect(config, rq, budgetMs = TIME_BUDGET_MS, withHistory
       : [{ day: toDay(i.fields.created), status: String(i.fields.status?.id) }],
     ...measureValue(i.fields, config.measure, fieldIds, config.unestimated),
   }));
-  return { points, allFields, truncated, label: measureLabel(config, allFields) };
+  return { points, allFields, truncated, label: measureLabel(config, allFields), time };
 }
 
 export const measureLabel = (config, allFields) => (config.measure.type === 'count' ? 'Issue count'
@@ -135,9 +141,9 @@ export const measureLabel = (config, allFields) => (config.measure.type === 'cou
 
 /** Live chart (browser, as the viewer); hist (FRG-48) replaces days since the first snapshot with the stored daily totals. */
 export async function compute(config, rq, hist = null, day = today(), budgetMs = TIME_BUDGET_MS) {
-  const { points, truncated, label } = await collect(config, rq, budgetMs);
+  const { points, truncated, label, time } = await collect(config, rq, budgetMs);
   const chart = applyHistory(buildBurnup(points, { ...config, today: day }), hist);
-  return { ...chart, measureLabel: label, truncated, history: hist ? { since: hist.since, at: hist.at } : null,
+  return { ...chart, measureLabel: label, truncated, time, history: hist ? { since: hist.since, at: hist.at } : null,
     // for the Excel export (FRG-55) - the viewer's own issues, computed in the browser
     issues: points.map((p) => ({ key: p.key, type: p.type, value: p.value, estimated: p.estimated, status: p.statusName })) };
 }

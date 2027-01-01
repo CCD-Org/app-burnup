@@ -22,6 +22,8 @@ export function burnupSheets({ name, data, issues = [], summaries = {}, changes 
     ...(mc ? [['Monte Carlo 50%', v(mc.p50)], ['Monte Carlo 85%', v(mc.p85)], ['Monte Carlo 95%', v(mc.p95)],
       ...(mc.chanceByTarget !== null ? [['Chance by target %', mc.chanceByTarget]] : [])] : []),
     ...(data.target ? [['Target', data.target]] : []),
+    ...(data.time ? [['Logged (days)', data.time.logged], ...(data.time.planned !== null ? [['Planned cost (days)', data.time.planned], ['Budget used %', v(data.time.used)]] : []),
+      ['Hours per day', data.time.hoursPerDay]] : []),
     ...(b ? [['Baseline', `${b.name} (${b.day})`], ['Scope vs baseline', b.scopeChange], ['Planned completion (baseline)', v(b.end)],
       ['Slip vs baseline (days)', v(b.slipDays)]] : []),
     ['Daily totals since', data.history ? data.history.since : ''],

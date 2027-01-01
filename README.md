@@ -43,6 +43,11 @@ Jak liczone (`src/lib/burnup.js`):
   0 poziom story, 1 Epic, 2+ poziomy Premium np. Initiative) i pozwala wybrac liczone poziomy (domyslnie poziom story).
   Zakres pod zadaniem idzie przez pole `parent` do najnizszego liczonego poziomu (bez szukania ponizej); dla JQL poziomy
   filtruja wynik. Burnupy zapisane wczesniej licza wszystkie poziomy, dopoki wlasciciel nie zapisze ich z wyborem poziomow
+- **Czas: zalogowany vs planowany (FRG-62)**: pod wykresem suma zalogowanej pracy (dni, domyslnie 8 h/dzien) zadania
+  glownego i wszystkiego ponizej (takze Epiki - praca tam tez zuzywa budzet; bez sub-taskow w zakresie - czas
+  zagregowany zgloszen, wiec praca na sub-taskach nie ginie i nie liczy sie podwojnie). Opcjonalne pole planowanego
+  kosztu (dni): wartosc z zadania glownego, a gdy pusta - suma ponizej; % budzetu i "Over budget". Sumy zapisywane z
+  dzienna migawka (widget, panel, Confluence), w Excelu i PowerPoincie; zmiana pola nie zeruje historii (`src/lib/time.js`)
 - **Panel w widoku zgloszenia (FRG-61)**: `jira:issueContext` (panel Apps > Burnup; nic nie jest wywolywane przed kliknieciem "Show burnup" - issueGlance jest wycofywany i sie nie pokazywal) na zgloszeniu, ktore sledzi burnup (zadanie glowne
   zakresu). Widoczny tylko tam: warunek `jiraExpression` czyta app property `burnup-issues` ({KLUCZ: [id burnupow]}),
   zapisywana razem z indeksem - nic nie jest zapisywane w zgloszeniach, bez nowych scope'ow. Wykres z dziennych sum jak

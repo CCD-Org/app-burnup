@@ -126,7 +126,7 @@ export function applyHistory(chart, hist) {
 export function chartFromHistory(hist, opts) {
   const last = hist.lines.length - 1;
   const v = (i, d) => histValue(hist, i, d) ?? 0;
-  return assemble({ ...opts, today: hist.day }, {
+  const chart = assemble({ ...opts, today: hist.day }, {
     earliest: hist.pts.length ? hist.pts[0][0] : hist.day,
     names: hist.lines.slice(1, -1),
     scopeAt: (d) => v(0, d),
@@ -135,6 +135,7 @@ export function chartFromHistory(hist, opts) {
     issues: hist.issues || 0,
     unestimated: hist.unestimated || 0,
   });
+  return { ...chart, time: hist.time || null };
 }
 
 // ---------- scope membership (for the day-by-day scope change list, FRG-49) ----------

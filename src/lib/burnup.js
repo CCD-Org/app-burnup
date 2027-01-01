@@ -34,6 +34,7 @@ export const DEFAULT_CONFIG = {
   doneStatuses: [],
   lines: [],
   start: '', end: '', target: '',
+  cost: { fieldId: '', hoursPerDay: 8 },   // FRG-62: planned cost field (days); logged work in days of hoursPerDay
 };
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -101,6 +102,10 @@ export function normaliseConfig(raw = {}) {
     start: isDay(raw.start) ? raw.start : '',
     end: isDay(raw.end) ? raw.end : '',
     target: isDay(raw.target) ? raw.target : '',
+    cost: {
+      fieldId: str(raw.cost?.fieldId),
+      hoursPerDay: Number(raw.cost?.hoursPerDay) > 0 && Number(raw.cost?.hoursPerDay) <= 24 ? Number(raw.cost.hoursPerDay) : 8,
+    },
   };
   // with a level choice the sub-task level decides whether sub-tasks are searched at all
   if (config.scope.levels) config.scope.includeSubtasks = config.scope.levels.includes(-1);
@@ -382,6 +387,7 @@ export function advancedChanges(config, defaultDone = []) {
   if (config.lines.length) out.push('status lines');
   if (config.measure.type === 'field' || (config.measure.type !== 'count' && Number(config.unestimated) !== 0)) out.push('measure');
   if (config.start || config.end) out.push('period');
+  if (config.cost?.fieldId || (config.cost && config.cost.hoursPerDay !== 8)) out.push('planned cost');
   return out;
 }
 
