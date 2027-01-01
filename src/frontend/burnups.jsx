@@ -36,8 +36,16 @@ const App = () => {
   };
   const copy = async (b) => { const r = await act('copyBurnup', { id: b.id }); if (r.burnup) setScreen({ name: 'edit', burnup: r.burnup }); };
 
+  // list entries carry no configuration (FRG-48: lean index) - the editor gets the full burnup
+  useEffect(() => {
+    if (screen.name === 'edit' && screen.burnup.id && !screen.burnup.config) {
+      call('getBurnup', { id: screen.burnup.id }).then((r) => (r.error ? setError(r.error) : setScreen({ name: 'edit', burnup: r.burnup })));
+    }
+  }, [screen]);
+
   if (screen.name === 'edit') {
     const b = screen.burnup;
+    if (b.id && !b.config) return error ? <Errors errors={[error]} /> : <Spinner label="Loading burnup" />;
     return (
       <Box xcss={PAGE}>
         <Stack space="space.300">
