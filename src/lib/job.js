@@ -31,7 +31,7 @@ export async function snapshotJob({ kv, rq, id, now = Date.now(), quick = false,
       return { status: 'unchanged' };
     }
   }
-  const { points, truncated, label } = await collect(config, rq, budgetMs, fresh);
+  const { points, truncated, label, time } = await collect(config, rq, budgetMs, fresh);
   // not stored: missing issues would look as if they had left the scope
   if (truncated) return { status: 'truncated', issues: points.length };
   let next;
@@ -42,7 +42,8 @@ export async function snapshotJob({ kv, rq, id, now = Date.now(), quick = false,
   }
   const issues = points.length;
   const unestimated = points.filter((p) => !p.estimated).length;
-  next = { ...recordDay(next, day, totalsOn(points, config, day), at, { issues, unestimated }), projects: projectsOf(points.map((p) => p.key)) };
+  next = { ...recordDay(next, day, totalsOn(points, config, day), at, { issues, unestimated }), projects: projectsOf(points.map((p) => p.key)),
+    time };   // FRG-62: logged / planned days today (widget, issue panel, Confluence)
   // membership and day-by-day scope changes: daily run only (a quick refresh would split the day's diff), written on change
   const prevRaw = fresh ? null : quick ? undefined : await kv.get(`members:${id}`);
   const encoded = encodeMembers(points);

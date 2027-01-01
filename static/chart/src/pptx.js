@@ -44,6 +44,8 @@ export function keyFigures(data) {
     ['Likely done by', mc ? `${niceDate(mc.p85)}  (85%; 50%: ${niceDate(mc.p50)}, 95%: ${mc.p95 ? niceDate(mc.p95) : 'over 5 years'})` : forecast],
     ...(data.target ? [['Target', niceDate(data.target)]] : []),
     ...(data.target && mc && mc.chanceByTarget !== null ? [['Chance by target', `${mc.chanceByTarget}%`]] : []),
+    ...(data.time && (data.time.logged || data.time.planned !== null)
+      ? [['Time', data.time.planned !== null ? `${num(data.time.logged)} of ${num(data.time.planned)} planned days logged${data.time.used !== null ? ` (${data.time.used}%)` : ''}` : `${num(data.time.logged)} days logged`]] : []),
     ['Scope change', `${s.scopeChange >= 0 ? '+' : ''}${num(s.scopeChange)} since ${niceDate(data.start)}`],
     ['Velocity / week', `${num(s.velocityPerWeek)} (last 4 weeks)`],
     ...s.extra.map((l) => [l.name, num(l.value)]),
