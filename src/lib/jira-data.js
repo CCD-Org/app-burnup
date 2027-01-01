@@ -102,6 +102,7 @@ export async function collect(config, rq, budgetMs = TIME_BUDGET_MS, withHistory
   const histories = withHistory && issues.length ? await statusHistories(rq, issues) : new Map();
   const points = issues.map((i) => ({
     key: i.key,
+    statusName: i.fields.status?.name || '',
     created: toDay(i.fields.created),
     // without history: the current status from creation (only today is evaluated)
     timeline: withHistory
@@ -120,7 +121,9 @@ export const measureLabel = (config, allFields) => (config.measure.type === 'cou
 export async function compute(config, rq, hist = null, day = today(), budgetMs = TIME_BUDGET_MS) {
   const { points, truncated, label } = await collect(config, rq, budgetMs);
   const chart = applyHistory(buildBurnup(points, { ...config, today: day }), hist);
-  return { ...chart, measureLabel: label, truncated, history: hist ? { since: hist.since, at: hist.at } : null };
+  return { ...chart, measureLabel: label, truncated, history: hist ? { since: hist.since, at: hist.at } : null,
+    // for the Excel export (FRG-55) - the viewer's own issues, computed in the browser
+    issues: points.map((p) => ({ key: p.key, value: p.value, estimated: p.estimated, status: p.statusName })) };
 }
 
 /**
