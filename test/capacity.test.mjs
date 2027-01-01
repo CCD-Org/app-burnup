@@ -13,3 +13,8 @@ test('capacity: medium team costs under $0.10/month over the free tier', async (
   const { u } = await usage(SCENARIOS.find((s) => s.name === 'medium'));
   assert.ok(overUsd(u) < 0.1, `medium overage $${overUsd(u).toFixed(2)}/month`);
 });
+
+test('capacity: the Confluence copy of the largest burnup fits one Jira app property with room to spare', async () => {
+  const { m } = await usage(SCENARIOS.find((s) => s.name === 'large'));
+  assert.ok(m.copyChars < 0.5 * 32768, `copy ${m.copyChars} chars`);
+});

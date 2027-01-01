@@ -8,6 +8,7 @@
 // KVS rate limits count requests in 10 KB units and an empty read as 1 KB - both "actual" and "10 KB rounded" are shown.
 // Compute: GB-s = memory (GB) x duration; waiting on Jira counts, so duration = modelled Jira latency + measured CPU + overhead.
 import { snapshotJob } from '../src/lib/job.js';
+import { PROPERTY_CHARS, mirrorDoc } from '../src/lib/mirror.js';
 import { indexEntry, loadIndex, saveIndex } from '../src/lib/store.js';
 import { HOUR_MS } from '../src/lib/history.js';
 
@@ -159,8 +160,15 @@ export async function measure(n) {
   const a2 = await timed(async () => { await kv.get(`burnup:${DOC.id}`); await kv.get(`hist:${DOC.id}`); });
   const app = cost({ calls: 1, latencyMs: LATENCY_MS.other }, kv, a2.cpuS);
 
+  // FRG-56 Confluence macro view: getForMacro reads the copy from a Jira app property (GET) and checks sharing as the
+  // app (groups + browse permission on one shared project) - 3 Jira calls, no Forge storage (KVS stays in Jira)
+  const copy = JSON.stringify(mirrorDoc(kv.map.get(`burnup:${DOC.id}`), kv.map.get(`hist:${DOC.id}`)));
+  kv.reset();
+  const mc = await timed(async () => JSON.parse(copy));
+  const macro = cost({ calls: 3, latencyMs: 3 * LATENCY_MS.other }, kv, mc.cpuS);
+
   const size = (k) => Buffer.byteLength(JSON.stringify(kv.map.get(k) ?? null));
-  return { n, daily, quickSame, quickChanged, widget, app, backfill,
+  return { n, daily, quickSame, quickChanged, widget, app, macro, copyChars: copy.length, backfill,
     histBytes: size(`hist:${DOC.id}`), membersBytes: size(`members:${DOC.id}`), docBytes: size(`burnup:${DOC.id}`) };
 }
 
@@ -178,9 +186,9 @@ async function measureList(burnups) {
 // refreshHours: hours a day in which the widget is viewed (each may queue one quick refresh); changedShare: share of those
 // hours with an update in the scope's projects (unchanged = one count call, only the time stored)
 export const SCENARIOS = [
-  { name: 'small', burnups: 10, issues: 300, appViews: 5, widgetViews: 10, pageOpens: 20, refreshHours: 8, changedShare: 0.5 },
-  { name: 'medium', burnups: 50, issues: 1000, appViews: 10, widgetViews: 30, pageOpens: 100, refreshHours: 10, changedShare: 0.8 },
-  { name: 'large', burnups: 200, issues: 3000, appViews: 10, widgetViews: 50, pageOpens: 300, refreshHours: 12, changedShare: 1 },
+  { name: 'small', burnups: 10, issues: 300, appViews: 5, widgetViews: 10, macroViews: 10, pageOpens: 20, refreshHours: 8, changedShare: 0.5 },
+  { name: 'medium', burnups: 50, issues: 1000, appViews: 10, widgetViews: 30, macroViews: 30, pageOpens: 100, refreshHours: 10, changedShare: 0.8 },
+  { name: 'large', burnups: 200, issues: 3000, appViews: 10, widgetViews: 50, macroViews: 50, pageOpens: 300, refreshHours: 12, changedShare: 1 },
 ];
 
 const KEYS = ['gbs', 'readBytes', 'readRounded', 'writeBytes', 'writeRounded'];
@@ -189,7 +197,7 @@ const KEYS = ['gbs', 'readBytes', 'readRounded', 'writeBytes', 'writeRounded'];
 export function monthly(sc, m, list) {
   const refreshes = Math.min(sc.refreshHours, sc.widgetViews);
   const perBurnupDay = (k) => m.daily[k] + refreshes * (sc.changedShare * m.quickChanged[k] + (1 - sc.changedShare) * m.quickSame[k])
-    + sc.widgetViews * m.widget[k] + sc.appViews * m.app[k];
+    + sc.widgetViews * m.widget[k] + sc.appViews * m.app[k] + (sc.macroViews || 0) * m.macro[k];
   const trigger = { gbs: MEMORY_GB * (OVERHEAD_S + 0.05 * Math.ceil(sc.burnups / 50)), readBytes: list.readBytes, readRounded: list.readRounded, writeBytes: 0, writeRounded: 0 };
   const out = {};
   for (const k of KEYS) out[k] = DAYS * (sc.burnups * perBurnupDay(k) + sc.pageOpens * list[k] + trigger[k]);
@@ -219,11 +227,12 @@ export async function report(budget = 1, only = null) {
   console.log(`Forge free allowance per month: ${FREE.gbs.toLocaleString()} GB-s, KVS reads ${mb(FREE.readBytes)}, writes ${mb(FREE.writeBytes)}`);
   console.log(`Assumptions: ${MEMORY_GB * 1024} MB memory, Jira latency ${JSON.stringify(LATENCY_MS)} ms, ${OVERHEAD_S} s overhead/invocation, ${DAYS} days\n`);
   for (const { sc, m, u, worst } of rows) {
-    console.log(`${sc.name}: ${sc.burnups} burnups x ${sc.issues} issues, ${sc.appViews} app + ${sc.widgetViews} widget views/day per burnup, ${sc.pageOpens} page opens/day, quick refresh in ${sc.refreshHours} h/day (${sc.changedShare * 100}% with changes)`);
+    console.log(`${sc.name}: ${sc.burnups} burnups x ${sc.issues} issues, ${sc.appViews} app + ${sc.widgetViews} widget + ${sc.macroViews} Confluence views/day per burnup, ${sc.pageOpens} page opens/day, quick refresh in ${sc.refreshHours} h/day (${sc.changedShare * 100}% with changes)`);
     console.log(`  per burnup: daily run     ${op(m.daily)}`);
     console.log(`              quick, changed ${op(m.quickChanged)}`);
     console.log(`              quick, same    ${op(m.quickSame)}`);
     console.log(`              widget view    ${op(m.widget)};  app view ${op(m.app)} (+ chart in the browser)`);
+    console.log(`              Confluence view ${op(m.macro)}; copy in Jira app property ${(m.copyChars / 1024).toFixed(1)} K chars of ${PROPERTY_CHARS / 1024} K`);
     console.log(`              stored: totals ${kb(m.histBytes)}, membership ${kb(m.membersBytes)}; first snapshot ${m.backfill.seconds.toFixed(1)} s, ${m.backfill.calls} Jira calls (once)`);
     console.log(`  month: compute ${Math.round(u.gbs).toLocaleString()} GB-s (${pct(u.gbs, FREE.gbs)}) | reads ${mb(u.readBytes)} (${pct(u.readBytes, FREE.readBytes)}; ${mb(u.readRounded)} in 10 KB units) | writes ${mb(u.writeBytes)} (${pct(u.writeBytes, FREE.writeBytes)}; ${mb(u.writeRounded)} in 10 KB units)`);
     console.log(`  => ${worst <= budget ? 'OK' : 'OVER'} (worst ${pct(worst, 1)} of free tier, budget ${pct(budget, 1)}); overage if alone on the app: $${overUsd(u).toFixed(2)}/month\n`);
