@@ -8,6 +8,7 @@ import {
 } from './lib/burnup';
 import { CHANGE_MONTHS, HOUR_MS, changeRows, historyKey, monthsBack } from './lib/history';
 import { snapshotJob } from './lib/job';
+import { MAX_BASELINES, addItem, normaliseBaseline, removeItem } from './lib/plan';
 import { PREFIX, deleteHistory, indexEntry, loadIndex, saveIndex, updateIndex } from './lib/store';
 
 // FRG-48 (v2, sized with scripts/capacity.mjs for the Forge free tier): charts are computed in the browser (requestJira as
@@ -80,6 +81,7 @@ const view = (b, accountId) => ({
   id: b.id, name: b.name, owner: b.owner, updated: b.updated, config: b.config, share: b.share || EMPTY_SHARE,
   embed: canEmbed(b), scope: b.config ? scopeSummary(b.config.scope) : b.scope,   // list entries come from the index (no config) sharedWith: `${shareSummary(b.share)}${canEmbed(b) ? ' + dashboards' : ''}`,
   editable: canEdit(b, accountId),
+  baselines: b.baselines || [],
 });
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -203,6 +205,30 @@ resolver.define('deleteBurnup', async ({ payload, context }) => {
   } catch (e) { return fail(e); }
 });
 
+// ---------- baselines (FRG-50) ----------
+
+/** Owner freezes the plan: values come from the chart the owner sees (computed in the browser). */
+resolver.define('addBaseline', async ({ payload, context }) => {
+  try {
+    const b = await kvs.get(`${PREFIX}${payload.id}`);
+    if (!canEdit(b, context.accountId)) return { error: 'Only the owner can set a baseline.' };
+    const baseline = normaliseBaseline(payload.baseline, new Date().toISOString().slice(0, 10));
+    const next = { ...b, baselines: addItem(b.baselines, baseline, MAX_BASELINES) };
+    await kvs.set(`${PREFIX}${b.id}`, next);
+    return { baselines: next.baselines, added: baseline.id };
+  } catch (e) { return fail(e); }
+});
+
+resolver.define('deleteBaseline', async ({ payload, context }) => {
+  try {
+    const b = await kvs.get(`${PREFIX}${payload.id}`);
+    if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete a baseline.' };
+    const next = { ...b, baselines: removeItem(b.baselines, payload.baselineId) };
+    await kvs.set(`${PREFIX}${b.id}`, next);
+    return { baselines: next.baselines };
+  } catch (e) { return fail(e); }
+});
+
 // ---------- scope change log (FRG-49) ----------
 
 /**
@@ -236,7 +262,9 @@ resolver.define('getEmbedded', async ({ payload }) => {
     const hist = await kvs.get(`hist:${b.id}`);
     const valid = hist && hist.key === historyKey(config);
     if (!valid || Date.now() - Date.parse(hist.at) > HOUR_MS) await queueSnapshot(b.id, Boolean(valid));
-    return { name: b.name, config: { start: config.start, end: config.end, target: config.target }, hist: valid ? hist : null };
+    const baselines = b.baselines || [];
+    return { name: b.name, config: { start: config.start, end: config.end, target: config.target }, hist: valid ? hist : null,
+      baseline: baselines[baselines.length - 1] || null };
   } catch (e) { return fail(e); }
 });
 

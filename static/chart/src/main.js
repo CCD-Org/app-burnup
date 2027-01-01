@@ -4,7 +4,8 @@ import { events, view } from '@forge/bridge';
 import { byLine, dateTicks, dayMs, niceTicks, shortDate, stepArea, stepPath, valueAt } from './scale';
 
 const SVG = 'http://www.w3.org/2000/svg';
-const BASE_CLASS = { Scope: 'c-scope', Done: 'c-done', Ideal: 'c-ideal', Forecast: 'c-forecast' };
+const BASE_CLASS = { Scope: 'c-scope', Done: 'c-done', Ideal: 'c-ideal', Forecast: 'c-forecast', Baseline: 'c-baseline' };
+const STRAIGHT = new Set(['Ideal', 'Forecast', 'Baseline']);
 const EXTRA_CLASSES = ['c-x1', 'c-x2', 'c-x3', 'c-x4', 'c-x5', 'c-x6'];
 const M = { top: 28, right: 20, bottom: 30, left: 44 };
 
@@ -27,6 +28,18 @@ const html = (tag, cls, parent, text) => {
 };
 const fmt = (v) => (v === null || v === undefined ? '-' : Number.isInteger(v) ? String(v) : v.toFixed(1));
 
+/** Value of a straight (interpolated) line on `date`; null outside it. */
+function straightAt(rows, date) {
+  const t = dayMs(date);
+  for (let i = 0; i < rows.length; i += 1) {
+    const a = rows[i];
+    if (a.date === date) return a.value;
+    const b = rows[i + 1];
+    if (b && dayMs(a.date) < t && t < dayMs(b.date)) return Math.round((a.value + ((b.value - a.value) * (t - dayMs(a.date))) / (dayMs(b.date) - dayMs(a.date))) * 10) / 10;
+  }
+  return null;
+}
+
 function classes(lines) {
   let i = 0;
   return Object.fromEntries(lines.map((l) => [l, BASE_CLASS[l] || EXTRA_CLASSES[(i++) % EXTRA_CLASSES.length]]));
@@ -47,7 +60,7 @@ function render() {
   const legend = html('div', 'legend', app);
   for (const l of data.lines) {
     const item = html('span', 'legend-item', legend);
-    html('span', `swatch ${cls[l]} ${l === 'Ideal' || l === 'Forecast' ? 'dashed' : l === 'Done' ? 'area' : ''}`, item);
+    html('span', `swatch ${cls[l]} ${STRAIGHT.has(l) ? 'dashed' : l === 'Done' ? 'area' : ''}`, item);
     html('span', '', item, l);
   }
 
@@ -86,7 +99,7 @@ function render() {
   if (lines.Done) el('path', { d: stepArea(pts(lines.Done), sy(0)), class: `area ${cls.Done}`, 'fill-opacity': 0.14 }, svg);
   for (const l of data.lines) {
     if (!lines[l]) continue;
-    const straight = l === 'Ideal' || l === 'Forecast';
+    const straight = STRAIGHT.has(l);
     const p = pts(lines[l]);
     el('path', { d: straight ? `M${p.map((q) => q.join(',')).join('L')}` : stepPath(p), class: `line ${cls[l]} ${straight ? 'dashed' : ''}`, fill: 'none' }, svg);
   }
@@ -119,7 +132,7 @@ function render() {
     tip.textContent = '';
     html('div', 'tip-title', tip, shortDate(dayMs(date), 0));
     data.lines.forEach((l, i) => {
-      const v = lines[l] ? (l === 'Ideal' || l === 'Forecast' ? lines[l].find((p) => p.date === date)?.value ?? null : valueAt(lines[l], date)) : null;
+      const v = lines[l] ? (STRAIGHT.has(l) ? straightAt(lines[l], date) : valueAt(lines[l], date)) : null;
       if (v === null) { dots[i].setAttribute('class', 'hidden'); return; }
       dots[i].setAttribute('class', `dot ${cls[l]}`);
       dots[i].setAttribute('cx', x); dots[i].setAttribute('cy', sy(v));
