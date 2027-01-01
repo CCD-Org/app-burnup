@@ -5,7 +5,7 @@ import {
   Spinner, Stack, Text, TextArea, Textfield, Tooltip, UserPicker, useProductContext, xcss,
 } from '@forge/react';
 import { events, invoke, requestJira } from '@forge/bridge';
-import { advancedChanges, levelsLabel, normaliseConfig } from '../lib/burnup';
+import { DEFAULT_LEVELS, advancedChanges, levelsLabel, normaliseConfig } from '../lib/burnup';
 import { BROWSER_BUDGET_MS, compute, jiraClient } from '../lib/jira-data';
 import { chartFromHistory, unpackHist } from '../lib/history';
 import { withBaseline } from '../lib/plan';
@@ -366,7 +366,7 @@ const values = (sel) => (Array.isArray(sel) ? sel : sel ? [sel] : []).map((o) =>
 export const emptyBurnup = (meta) => ({
   name: '',
   config: {
-    scope: { type: 'issue', issueKey: '', includeSubtasks: false, filterJql: '', jql: '', levels: [0] },
+    scope: { type: 'issue', issueKey: '', includeSubtasks: true, filterJql: '', jql: '', levels: DEFAULT_LEVELS },
     measure: { type: 'count', fieldId: '' },
     unestimated: 0,
     doneStatuses: meta?.defaultDone || [],
@@ -516,7 +516,7 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
                 {(meta.levels || []).map((l) => (
                   <Checkbox key={l.level} id={`b-level-${l.level}`} label={l.name} isChecked={levels.includes(l.level)} onChange={(e) => toggleLevel(l.level, e.target.checked)} />
                 ))}
-                <Text size="small" color="color.text.subtle">Default: the story level - Epics and levels above only group the work. Levels above Epic (e.g. Initiative) come with Jira Premium.</Text>
+                <Text size="small" color="color.text.subtle">Default: the story level (Stories, Tasks, Bugs) and their sub-tasks - Epics and levels above only group the work. Levels above Epic (e.g. Initiative) come with Jira Premium.</Text>
               </Stack>
             </Stack>
           </Box>

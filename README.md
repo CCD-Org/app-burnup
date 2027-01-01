@@ -40,7 +40,7 @@ Jak liczone (`src/lib/burnup.js`):
 - **Pojemnosc**: `npm run capacity [-- --budget 1 --only small,medium]` - model zuzycia (kod aplikacji na syntetycznej Jira
   i liczacym KVS) vs darmowy limit; `test/capacity.test.mjs` pilnuje w CI: small w limicie, medium < $0.10/mies.
 - **Poziomy hierarchii (FRG-59)**: edytor czyta hierarchie typow z Jira (`/issuetype`, `hierarchyLevel`: -1 sub-task,
-  0 poziom story, 1 Epic, 2+ poziomy Premium np. Initiative) i pozwala wybrac liczone poziomy (domyslnie poziom story).
+  0 poziom story, 1 Epic, 2+ poziomy Premium np. Initiative) i pozwala wybrac liczone poziomy (domyslnie poziom story z sub-taskami).
   Zakres pod zadaniem idzie przez pole `parent` do najnizszego liczonego poziomu (bez szukania ponizej); dla JQL poziomy
   filtruja wynik. Burnupy zapisane wczesniej licza wszystkie poziomy, dopoki wlasciciel nie zapisze ich z wyborem poziomow
 - **Panel w widoku zgloszenia (FRG-61)**: `jira:issueContext` (panel Apps > Burnup; nic nie jest wywolywane przed kliknieciem "Show burnup" - issueGlance jest wycofywany i sie nie pokazywal) na zgloszeniu, ktore sledzi burnup (zadanie glowne
@@ -54,7 +54,7 @@ Jak liczone (`src/lib/burnup.js`):
   wyboru w makrze raz dziennie i przy zmianach. Makro: wybor burnupa, "Live" albo "As of a date"; widz sprawdzany
   wobec udostepnienia jako aplikacja (grupy, uprawnienie Browse do udostepnionych projektow); anonimowi nic nie widza
 - **Prosto domyslnie (FRG-60)**: edytor pokazuje tylko zadanie glowne, miare (zadania / story points), date docelowa
-  i opcjonalna nazwe (pusta = klucz + tytul zadania). Reszta w "Advanced settings" z domyslnymi: poziom story, statusy
+  i opcjonalna nazwe (pusta = klucz + tytul zadania). Reszta w "Advanced settings" z domyslnymi: poziom story z sub-taskami, statusy
   z kategorii Done, bez linii statusow, cala historia; otwiera sie sama, gdy burnup ma inne ustawienia. Strona burnupa:
   4 kluczowe liczby (Done %, Remaining, Likely done by, szansa na termin), reszta pod "Show details"
 - **MVP pod Marketplace (FRG-49..57)**:

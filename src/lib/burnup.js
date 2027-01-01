@@ -27,8 +27,11 @@ const round = (n) => Math.round(n * 100) / 100;
 
 export const STORY_POINT_NAMES = ['Story point estimate', 'Story Points'];
 
+// Default levels (FRG-60): the story level and its sub-tasks - Epics and levels above only group the work
+export const DEFAULT_LEVELS = [0, -1];
+
 export const DEFAULT_CONFIG = {
-  scope: { type: 'issue', issueKey: '', includeSubtasks: false, filterJql: '', jql: '', levels: [0] },
+  scope: { type: 'issue', issueKey: '', includeSubtasks: true, filterJql: '', jql: '', levels: DEFAULT_LEVELS },
   measure: { type: 'count', fieldId: '' },
   unestimated: 0,
   doneStatuses: [],
@@ -377,7 +380,7 @@ export function advancedChanges(config, defaultDone = []) {
   const out = [];
   if (s.type === 'jql') out.push('JQL scope');
   if (s.filterJql) out.push('filter');
-  if (!s.levels || !sameSet(s.levels, [0])) out.push('levels');
+  if (!s.levels || !sameSet(s.levels, DEFAULT_LEVELS)) out.push('levels');
   if (defaultDone.length && !sameSet(config.doneStatuses.map(String), defaultDone.map(String))) out.push('Done statuses');
   if (config.lines.length) out.push('status lines');
   if (config.measure.type === 'field' || (config.measure.type !== 'count' && Number(config.unestimated) !== 0)) out.push('measure');

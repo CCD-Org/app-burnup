@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advancedChanges, hierarchyLevels, levelOf, normaliseConfig, normaliseLevels, scopeSummary } from '../src/lib/burnup.js';
+import { DEFAULT_CONFIG, advancedChanges, hierarchyLevels, levelOf, normaliseConfig, normaliseLevels, scopeSummary } from '../src/lib/burnup.js';
 import { collect } from '../src/lib/jira-data.js';
 
 // Premium-like tree: INIT-1 (level 2) -> 2 Epics (1) -> 3 Stories each (0) -> 1 Sub-task each (-1)
@@ -87,8 +87,12 @@ test('JQL scope: level choice filters the results', async () => {
 });
 
 test('simple editor: defaults hide nothing; every advanced change is listed', () => {
-  const base = cfg({ type: 'issue', issueKey: 'A-1', levels: [0] });
+  const base = cfg({ type: 'issue', issueKey: 'A-1', levels: [0, -1] });
   assert.deepEqual(advancedChanges(base, ['5']), []);
+  assert.deepEqual(advancedChanges(cfg({ type: 'issue', issueKey: 'A-1', levels: [0] }), ['5']), ['levels'], 'story level without sub-tasks is a choice');
+  const def = normaliseConfig({ ...DEFAULT_CONFIG, scope: { ...DEFAULT_CONFIG.scope, issueKey: 'A-1' }, doneStatuses: ['5'] }).config.scope;
+  assert.deepEqual(def.levels, [0, -1], 'new burnups: story level + sub-tasks');
+  assert.equal(def.includeSubtasks, true);
   const custom = normaliseConfig({ scope: { type: 'jql', jql: 'project = A', filterJql: 'x = 1', levels: [1, 0] }, measure: { type: 'field', fieldId: 'customfield_1' },
     doneStatuses: ['5', '6'], lines: [{ name: 'Review', statuses: ['3'] }], start: '2027-01-01' }).config;
   assert.deepEqual(advancedChanges(custom, ['5']), ['JQL scope', 'filter', 'levels', 'Done statuses', 'status lines', 'measure', 'period']);
