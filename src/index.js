@@ -122,8 +122,21 @@ async function mirror(id) {
     await putMirror(appJira, mirrorKey(id), mirrorDoc(b, await kvs.get(`hist:${id}`)));
   } catch (e) { console.error(`mirror ${id}: ${e.message}`); }
 }
+/**
+ * The Jira side of the installation holds the burnups. Storage is separate per Atlassian app, so a trigger running for
+ * Confluence sees none - it must never overwrite the copies in Jira app properties with an empty list.
+ */
+async function jiraSide() {
+  if (await kvs.get('side:jira')) return true;
+  const list = await loadIndex(kvs);
+  const found = (list && list.length > 0) || (await kvs.query().where('key', WhereConditions.beginsWith(PREFIX)).limit(1).getMany()).results.length > 0;
+  if (found) await kvs.set('side:jira', true);
+  return found;
+}
+
 async function mirrorList() {
   try {
+    if (!(await jiraSide())) return;
     const list = await burnupList();
     await putMirror(appJira, MIRROR_INDEX, mirrorIndex(list));
     await putMirror(appJira, TRACKED_ISSUES, trackedIssues(list));   // FRG-61: which issues show the issue view panel
@@ -161,6 +174,7 @@ define('searchProjects', async ({ payload }) => {
 
 define('listBurnups', async ({ context }) => {
   try {
+    if (!(await kvs.get('side:jira'))) await kvs.set('side:jira', true);   // Apps > Burnups exists only in Jira
     // licensed again after a lapse: the daily job may run again (one tiny read per page open)
     if (context?.license && (await kvs.get('license'))) await kvs.delete('license');
     const all = await burnupList();
@@ -388,10 +402,17 @@ export const handler = resolver.getDefinitions();
 /** Scheduled trigger (daily): one queue event per saved burnup (full run). */
 export async function snapshotAll() {
   if ((await kvs.get('license'))?.active === false) { console.log('burnup snapshots skipped: license not active'); return; }
+  if (!(await jiraSide())) { console.log('burnup snapshots skipped: no burnups in this Atlassian app (Confluence side)'); return; }
   const ids = (await burnupList()).map((b) => b.id);
   for (const part of chunk(ids, 50)) await snapshotQueue.push(part.map((id) => ({ body: { id, quick: false } })));
   console.log(`burnup snapshots queued: ${ids.length}`);
   await mirrorList();   // FRG-56: the macro's picker, once a day
+}
+
+/** Install / upgrade (FRG-61): write the copies for Confluence and the issue panel right away, not at the next daily run. */
+export async function lifecycle(event) {
+  console.log(`lifecycle ${event?.eventType || ''}`);
+  await mirrorList();
 }
 
 /** Queue consumer: one burnup, with the app's access (totals, keys and values only - no summaries). */
