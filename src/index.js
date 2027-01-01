@@ -6,14 +6,17 @@ import {
   EMPTY_SHARE, buildBurnup, canEdit, canEmbed, canView, childrenJql, chunk, defaultDoneStatuses, keyList, measureFieldIds, measureValue,
   normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary, statusOptions, statusTimeline, toDay,
 } from './lib/burnup';
-import { joinLedger, mergePoints, splitLedger, updateLedger } from './lib/snapshots';
+import { updateLedger } from './lib/snapshots';
+import { collect as collectWith, compute as computeWith, MAX_ISSUES } from './lib/jira-data';
+import { deleteLedger, loadLedger, saveLedger } from './lib/ledger-store';
+const loadLedgerKv = (id) => loadLedger(kvs, id);
+const saveLedgerKv = (id, l) => saveLedger(kvs, id, l);
+const deleteLedgerKv = (id) => deleteLedger(kvs, id);
+const collect = (config, rq, budgetMs) => collectWith(config, rq, budgetMs);
+const compute = (config, rq, ledger) => computeWith(config, rq, ledger);
 
 const PREFIX = 'burnup:';
-const MAX_ISSUES = 5000;
-const MAX_DEPTH = 6;
-const TIME_BUDGET_MS = 20000;
 // FRG-48: daily snapshots - scheduled trigger puts one event per burnup on the queue, the consumer (timeout 900 s) snapshots it
-const LEDGER = 'ledger:';
 const SNAPSHOT_BUDGET_MS = 600000;
 const snapshotQueue = new Queue({ key: 'burnup-snapshots' });
 const today = () => new Date().toISOString().slice(0, 10);
@@ -23,7 +26,8 @@ const resolver = new Resolver();
 // Jira calls as the viewer: in the app a burnup only counts issues the viewer may see, also when it is shared.
 // Embedded views (dashboard widget) use appJira instead: the owner allowed the chart there for anyone who sees it.
 const requester = (asApp) => async (method, path, body) => {
-  const res = await (asApp ? api.asApp() : api.asUser()).requestJira(path, {
+  // plain string paths come from lib/jira-data.js, built only from validated values (issue key regex, constants)
+  const res = await (asApp ? api.asApp() : api.asUser()).requestJira(typeof path === 'string' ? assumeTrustedRoute(path) : path, {
     method,
     headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -86,28 +90,6 @@ const view = (b, accountId) => ({
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 // ---------- snapshot ledger (FRG-48): ledger:<id>:meta + ledger:<id>:<n> ----------
-
-async function loadLedger(id) {
-  const meta = await kvs.get(`${LEDGER}${id}:meta`);
-  if (!meta) return null;
-  const parts = await Promise.all(Array.from({ length: meta.parts }, (_, i) => kvs.get(`${LEDGER}${id}:${i}`)));
-  return joinLedger(meta, parts.map((x) => x || {}));
-}
-
-async function saveLedger(id, ledger) {
-  const old = await kvs.get(`${LEDGER}${id}:meta`);
-  const { meta, parts } = splitLedger(ledger);
-  for (const [i, part] of parts.entries()) await kvs.set(`${LEDGER}${id}:${i}`, part);
-  await kvs.set(`${LEDGER}${id}:meta`, meta);   // meta last: readers never see a part count without its parts
-  for (let i = parts.length; i < (old?.parts || 0); i += 1) await kvs.delete(`${LEDGER}${id}:${i}`);
-}
-
-async function deleteLedger(id) {
-  const meta = await kvs.get(`${LEDGER}${id}:meta`);
-  if (!meta) return;
-  await kvs.delete(`${LEDGER}${id}:meta`);
-  for (let i = 0; i < meta.parts; i += 1) await kvs.delete(`${LEDGER}${id}:${i}`);
-}
 
 /** History depends on what is counted and how: a changed scope or measure starts a new history. */
 const historyKey = (c) => JSON.stringify([c.scope, c.measure, c.unestimated]);
@@ -173,7 +155,7 @@ resolver.define('saveBurnup', async ({ payload, context }) => {
     await kvs.set(`${PREFIX}${b.id}`, b);
     if (fresh) {
       // new or changed scope/measure: new history, first snapshot right away (backfill), then daily
-      await deleteLedger(b.id);
+      await deleteLedgerKv(b.id);
       await snapshotQueue.push({ body: { id: b.id } }).catch((e) => console.error(`snapshot ${b.id}: ${e.message}`));
     }
     return { burnup: view(b, context.accountId) };
@@ -206,107 +188,12 @@ resolver.define('deleteBurnup', async ({ payload, context }) => {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete this burnup.' };
     await kvs.delete(`${PREFIX}${b.id}`);
-    await deleteLedger(b.id);
+    await deleteLedgerKv(b.id);
     return { ok: true };
   } catch (e) { return fail(e); }
 });
 
 // ---------- chart data ----------
-
-async function search(rq, jql, fields, budget) {
-  const issues = [];
-  let nextPageToken;
-  do {
-    const page = await rq('POST', route`/rest/api/3/search/jql`, { jql, fields, maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
-    issues.push(...(page.issues || []));
-    nextPageToken = page.nextPageToken;
-    if (issues.length >= MAX_ISSUES || budget()) return { issues, truncated: Boolean(nextPageToken) };
-  } while (nextPageToken);
-  return { issues, truncated: false };
-}
-
-async function validate(rq, jql) {
-  const p = await rq('POST', route`/rest/api/3/jql/parse?validation=strict`, { queries: [jql] });
-  const errors = p.queries?.[0]?.errors || [];
-  if (errors.length) throw new Error(`JQL: ${errors.join('; ')}`);
-}
-
-/** Issues in scope: everything below the top issue (level by level), or a JQL query; optional extra filter. */
-async function scopeIssues(rq, scope, fields, budget) {
-  if (scope.type === 'jql') {
-    await validate(rq, scope.jql);
-    return search(rq, scope.jql, fields, budget);
-  }
-  const top = await rq('GET', route`/rest/api/3/issue/${scope.issueKey}?fields=summary`).catch(() => null);
-  if (!top) throw new Error(`Issue ${scope.issueKey} does not exist or you cannot see it.`);
-  if (scope.filterJql) await validate(rq, scope.filterJql);
-  const found = new Map();
-  let level = [scope.issueKey];
-  let truncated = false;
-  for (let depth = 0; depth < MAX_DEPTH && level.length && !truncated; depth += 1) {
-    const next = [];
-    for (const part of chunk(level, 50)) {
-      const r = await search(rq, childrenJql(part, scope.includeSubtasks), fields, budget);
-      truncated = truncated || r.truncated;
-      for (const i of r.issues) if (!found.has(i.key)) { found.set(i.key, i); next.push(i.key); }
-      if (found.size >= MAX_ISSUES || budget()) { truncated = true; break; }
-    }
-    level = next;
-  }
-  let issues = [...found.values()];
-  if (scope.filterJql && issues.length) {
-    const keep = new Set();
-    for (const part of chunk(issues.map((i) => i.key), 100)) {
-      const r = await search(rq, `key in (${keyList(part)}) AND (${scope.filterJql})`, ['key'], budget);
-      r.issues.forEach((i) => keep.add(i.key));
-    }
-    issues = issues.filter((i) => keep.has(i.key));
-  }
-  return { issues, truncated };
-}
-
-async function statusHistories(rq, issues) {
-  const byId = new Map();
-  for (const part of chunk(issues.map((i) => i.id), 1000)) {
-    let nextPageToken;
-    do {
-      const r = await rq('POST', route`/rest/api/3/changelog/bulkfetch`, {
-        issueIdsOrKeys: part, fieldIds: ['status'], maxResults: 10000, ...(nextPageToken ? { nextPageToken } : {}),
-      });
-      for (const l of r.issueChangeLogs || []) byId.set(String(l.issueId), [...(byId.get(String(l.issueId)) || []), ...(l.changeHistories || [])]);
-      nextPageToken = r.nextPageToken;
-    } while (nextPageToken);
-  }
-  return byId;
-}
-
-/** Issues in scope today as chart points (+ field list for the measure label). */
-async function collect(config, rq = jira, budgetMs = TIME_BUDGET_MS) {
-  const started = Date.now();
-  const budget = () => Date.now() - started > budgetMs;
-  const allFields = await rq('GET', route`/rest/api/3/field`);
-  const fieldIds = measureFieldIds(config.measure, allFields);
-  if (config.measure.type === 'storyPoints' && !fieldIds.length) throw new Error('No story point field on this site - use a custom field.');
-  const { issues, truncated } = await scopeIssues(rq, config.scope, ['created', 'status', 'resolutiondate', ...fieldIds], budget);
-  const histories = issues.length ? await statusHistories(rq, issues) : new Map();
-  const points = issues.map((i) => ({
-    key: i.key,
-    created: toDay(i.fields.created),
-    timeline: statusTimeline(i.fields.created, i.fields.status?.id, histories.get(String(i.id)), i.fields.resolutiondate),
-    ...measureValue(i.fields, config.measure, fieldIds, config.unestimated),
-  }));
-  return { points, allFields, truncated };
-}
-
-/** Chart; ledger (FRG-48) adds issues that left the scope, join days and value history to the past. */
-async function compute(config, rq = jira, ledger = null) {
-  const { points, allFields, truncated } = await collect(config, rq);
-  const chart = buildBurnup(mergePoints(points, ledger, today()), { ...config, today: today() });
-  const label = config.measure.type === 'count' ? 'Issue count'
-    : config.measure.type === 'storyPoints' ? 'Story points'
-      : allFields.find((f) => f.id === config.measure.fieldId)?.name || config.measure.fieldId;
-  return { ...chart, measureLabel: label, truncated, history: ledger ? { since: ledger.started, updated: ledger.updated } : null };
-}
 
 /** Chart for a saved burnup (by id) or for an unsaved configuration (preview in the editor). */
 resolver.define('computeBurnup', async ({ payload, context }) => {
@@ -314,7 +201,7 @@ resolver.define('computeBurnup', async ({ payload, context }) => {
     const saved = payload?.id ? await loadVisible(payload.id, context.accountId) : null;
     const { config, errors } = normaliseConfig(saved ? saved.config : payload?.config);
     if (errors.length) return { error: errors.join(' ') };
-    return await compute(config, jira, saved ? await loadLedger(saved.id) : null);
+    return await compute(config, jira, saved ? await loadLedgerKv(saved.id) : null);
   } catch (e) { return fail(e); }
 });
 
@@ -329,7 +216,7 @@ resolver.define('computeEmbedded', async ({ payload }) => {
     if (!canEmbed(b)) return { error: 'The owner of this burnup does not allow it on dashboards.' };
     const { config, errors } = normaliseConfig(b.config);
     if (errors.length) return { error: errors.join(' ') };
-    return { ...(await compute(config, appJira, await loadLedger(b.id))), name: b.name, embedded: true };
+    return { ...(await compute(config, appJira, await loadLedgerKv(b.id))), name: b.name, embedded: true };
   } catch (e) { return fail(e); }
 });
 
@@ -357,6 +244,6 @@ export async function snapshotOne(event) {
   const { points, truncated } = await collect(config, appJira, SNAPSHOT_BUDGET_MS);
   if (truncated) { console.warn(`snapshot ${id}: more than ${MAX_ISSUES} issues or too slow - skipped`); return; }
   const day = today();
-  await saveLedger(id, updateLedger(await loadLedger(id), day, points));
+  await saveLedgerKv(id, updateLedger(await loadLedgerKv(id), day, points));
   console.log(`snapshot ${id}: ${points.length} issues on ${day}`);
 }

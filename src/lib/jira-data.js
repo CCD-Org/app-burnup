@@ -1,0 +1,105 @@
+// Chart data from Jira (moved from index.js for capacity tests, FRG-48). rq(method, path, body) -> JSON; paths are plain
+// strings built only from validated values (issue keys checked by normaliseConfig, ids numeric) - index.js wraps them.
+import { buildBurnup, chunk, childrenJql, keyList, measureFieldIds, measureValue, statusTimeline, toDay } from './burnup.js';
+import { mergePoints } from './snapshots.js';
+
+export const MAX_ISSUES = 5000;
+export const MAX_DEPTH = 6;
+export const TIME_BUDGET_MS = 20000;
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function search(rq, jql, fields, budget) {
+  const issues = [];
+  let nextPageToken;
+  do {
+    const page = await rq('POST', `/rest/api/3/search/jql`, { jql, fields, maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
+    issues.push(...(page.issues || []));
+    nextPageToken = page.nextPageToken;
+    if (issues.length >= MAX_ISSUES || budget()) return { issues, truncated: Boolean(nextPageToken) };
+  } while (nextPageToken);
+  return { issues, truncated: false };
+}
+
+async function validate(rq, jql) {
+  const p = await rq('POST', `/rest/api/3/jql/parse?validation=strict`, { queries: [jql] });
+  const errors = p.queries?.[0]?.errors || [];
+  if (errors.length) throw new Error(`JQL: ${errors.join('; ')}`);
+}
+
+/** Issues in scope: everything below the top issue (level by level), or a JQL query; optional extra filter. */
+async function scopeIssues(rq, scope, fields, budget) {
+  if (scope.type === 'jql') {
+    await validate(rq, scope.jql);
+    return search(rq, scope.jql, fields, budget);
+  }
+  const top = await rq('GET', `/rest/api/3/issue/${scope.issueKey}?fields=summary`).catch(() => null);
+  if (!top) throw new Error(`Issue ${scope.issueKey} does not exist or you cannot see it.`);
+  if (scope.filterJql) await validate(rq, scope.filterJql);
+  const found = new Map();
+  let level = [scope.issueKey];
+  let truncated = false;
+  for (let depth = 0; depth < MAX_DEPTH && level.length && !truncated; depth += 1) {
+    const next = [];
+    for (const part of chunk(level, 50)) {
+      const r = await search(rq, childrenJql(part, scope.includeSubtasks), fields, budget);
+      truncated = truncated || r.truncated;
+      for (const i of r.issues) if (!found.has(i.key)) { found.set(i.key, i); next.push(i.key); }
+      if (found.size >= MAX_ISSUES || budget()) { truncated = true; break; }
+    }
+    level = next;
+  }
+  let issues = [...found.values()];
+  if (scope.filterJql && issues.length) {
+    const keep = new Set();
+    for (const part of chunk(issues.map((i) => i.key), 100)) {
+      const r = await search(rq, `key in (${keyList(part)}) AND (${scope.filterJql})`, ['key'], budget);
+      r.issues.forEach((i) => keep.add(i.key));
+    }
+    issues = issues.filter((i) => keep.has(i.key));
+  }
+  return { issues, truncated };
+}
+
+async function statusHistories(rq, issues) {
+  const byId = new Map();
+  for (const part of chunk(issues.map((i) => i.id), 1000)) {
+    let nextPageToken;
+    do {
+      const r = await rq('POST', `/rest/api/3/changelog/bulkfetch`, {
+        issueIdsOrKeys: part, fieldIds: ['status'], maxResults: 10000, ...(nextPageToken ? { nextPageToken } : {}),
+      });
+      for (const l of r.issueChangeLogs || []) byId.set(String(l.issueId), [...(byId.get(String(l.issueId)) || []), ...(l.changeHistories || [])]);
+      nextPageToken = r.nextPageToken;
+    } while (nextPageToken);
+  }
+  return byId;
+}
+
+/** Issues in scope today as chart points (+ field list for the measure label). */
+export async function collect(config, rq, budgetMs = TIME_BUDGET_MS) {
+  const started = Date.now();
+  const budget = () => Date.now() - started > budgetMs;
+  const allFields = await rq('GET', `/rest/api/3/field`);
+  const fieldIds = measureFieldIds(config.measure, allFields);
+  if (config.measure.type === 'storyPoints' && !fieldIds.length) throw new Error('No story point field on this site - use a custom field.');
+  const { issues, truncated } = await scopeIssues(rq, config.scope, ['created', 'status', 'resolutiondate', ...fieldIds], budget);
+  const histories = issues.length ? await statusHistories(rq, issues) : new Map();
+  const points = issues.map((i) => ({
+    key: i.key,
+    created: toDay(i.fields.created),
+    timeline: statusTimeline(i.fields.created, i.fields.status?.id, histories.get(String(i.id)), i.fields.resolutiondate),
+    ...measureValue(i.fields, config.measure, fieldIds, config.unestimated),
+  }));
+  return { points, allFields, truncated };
+}
+
+/** Chart; ledger (FRG-48) adds issues that left the scope, join days and value history to the past. */
+export async function compute(config, rq, ledger = null, day = today()) {
+  const { points, allFields, truncated } = await collect(config, rq);
+  const chart = buildBurnup(mergePoints(points, ledger, day), { ...config, today: day });
+  const label = config.measure.type === 'count' ? 'Issue count'
+    : config.measure.type === 'storyPoints' ? 'Story points'
+      : allFields.find((f) => f.id === config.measure.fieldId)?.name || config.measure.fieldId;
+  return { ...chart, measureLabel: label, truncated, history: ledger ? { since: ledger.started, updated: ledger.updated } : null };
+}
+
