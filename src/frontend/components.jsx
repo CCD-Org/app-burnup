@@ -15,9 +15,10 @@ import { withBaseline } from '../lib/plan';
 export const browserJira = jiraClient(requestJira);
 const todayUtc = () => new Date().toISOString().slice(0, 10);
 
-async function loadChart({ id, config, embedded }) {
+async function loadChart({ id, config, embedded, asOf }) {
   if (embedded) {
-    const r = await call('getEmbedded', { id });
+    // FRG-56: in Confluence the totals come from the copy in Jira app properties (getForMacro), optionally as of a date
+    const r = await call(embedded === 'confluence' ? 'getForMacro' : 'getEmbedded', { id, asOf });
     if (r.error) return r;
     const h = unpackHist(r.hist);
     if (!h) return { pending: true };
@@ -260,7 +261,7 @@ const NotesBar = ({ id, data, editable, onChange }) => {
 
 const slipText = (d) => (d === null || d === undefined ? '-' : d === 0 ? 'On plan' : d > 0 ? `${d} days late` : `${-d} days early`);
 
-export const BurnupChart = ({ id, config, compact = false, embedded = false, fitHeight, editable = false }) => {
+export const BurnupChart = ({ id, config, compact = false, embedded = false, fitHeight, editable = false, asOf = '' }) => {
   const [raw, setData] = useState(null);
   const [table, setTable] = useState(false);
   const [details, setDetails] = useState(false);   // FRG-60: key figures first, the rest on request
@@ -271,11 +272,11 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
     return list.find((b) => b.id === baselineId) || list[list.length - 1] || null;
   };
   const data = useMemo(() => (raw && !raw.error && raw.series ? withBaseline(raw, pickBaseline(raw)) : raw), [raw, baselineId]);
-  const dep = id || JSON.stringify(config);
+  const dep = `${id || JSON.stringify(config)}|${asOf}`;
   useEffect(() => {
     setData(null);
     let live = true;
-    loadChart({ id, config, embedded }).catch((e) => ({ error: String(e?.message || e) })).then((d) => { if (live) setData(d); });
+    loadChart({ id, config, embedded, asOf }).catch((e) => ({ error: String(e?.message || e) })).then((d) => { if (live) setData(d); });
     return () => { live = false; };
   }, [dep]);
   const ok = data && !data.error && data.summary?.issues > 0;
@@ -292,7 +293,7 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
 
   if (!data) return <Spinner label="Loading issues and status history" />;
   if (data.error) return <Errors errors={[data.error]} />;
-  if (data.pending) return <SectionMessage appearance="information" title="Preparing the chart"><Text>The first snapshot of this burnup is being taken. Reload the dashboard in a minute.</Text></SectionMessage>;
+  if (data.pending) return <SectionMessage appearance="information" title="Preparing the chart"><Text>The first snapshot of this burnup is being taken. Reload the page in a minute.</Text></SectionMessage>;
   const s = data.summary;
   if (!s.issues) return <SectionMessage appearance="information" title="No issues"><Text>{embedded ? 'The scope has no issues.' : 'The scope has no issues you can see.'}</Text></SectionMessage>;
   const forecast = s.remaining === 0 ? 'Complete' : s.forecast ? niceDate(s.forecast) : 'No progress';

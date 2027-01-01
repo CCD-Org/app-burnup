@@ -43,6 +43,12 @@ Jak liczone (`src/lib/burnup.js`):
   0 poziom story, 1 Epic, 2+ poziomy Premium np. Initiative) i pozwala wybrac liczone poziomy (domyslnie poziom story).
   Zakres pod zadaniem idzie przez pole `parent` do najnizszego liczonego poziomu (bez szukania ponizej); dla JQL poziomy
   filtruja wynik. Burnupy zapisane wczesniej licza wszystkie poziomy, dopoki wlasciciel nie zapisze ich z wyborem poziomow
+- **Makro Confluence (FRG-56)**: ta sama aplikacja z Confluence jako opcjonalnym produktem (`app.compatibility`).
+  Forge storage jest osobny dla Jira i Confluence, wiec strona Jira trzyma kopie tego, co pokazuje makro, w Jira app
+  properties (`/rest/forge/1/app/properties`, tylko asApp): nazwa, wlasciciel, udostepnienie, okres, dzienne sumy,
+  ostatni baseline, notatki - bez kluczy zadan (`src/lib/mirror.js`). Kopia po kazdej zmianie i migawce; indeks dla
+  wyboru w makrze raz dziennie i przy zmianach. Makro: wybor burnupa, "Live" albo "As of a date"; widz sprawdzany
+  wobec udostepnienia jako aplikacja (grupy, uprawnienie Browse do udostepnionych projektow); anonimowi nic nie widza
 - **Prosto domyslnie (FRG-60)**: edytor pokazuje tylko zadanie glowne, miare (zadania / story points), date docelowa
   i opcjonalna nazwe (pusta = klucz + tytul zadania). Reszta w "Advanced settings" z domyslnymi: poziom story, statusy
   z kategorii Done, bez linii statusow, cala historia; otwiera sie sama, gdy burnup ma inne ustawienia. Strona burnupa:

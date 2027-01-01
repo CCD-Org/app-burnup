@@ -139,7 +139,9 @@ export async function measure(n) {
     kv.reset();
     const j = fakeJira(project);
     const t = await timed(() => snapshotJob({ kv, rq: j.rq, id: DOC.id, ...opts }));
-    return { ...cost(j.stats, kv, t.cpuS), status: t.r.status };
+    // FRG-56: after each snapshot the copy for the Confluence macro is written to a Jira app property (one PUT)
+    const stats = { ...j.stats, calls: j.stats.calls + 1, latencyMs: j.stats.latencyMs + LATENCY_MS.other };
+    return { ...cost(stats, kv, t.cpuS), status: t.r.status };
   };
   const daily = await run({ now: at(3) });
   project.updatedLastHour = 0;

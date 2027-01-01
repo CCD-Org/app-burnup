@@ -10,6 +10,7 @@ import { CHANGE_MONTHS, HOUR_MS, changeRows, historyKey, monthsBack } from './li
 import { snapshotJob } from './lib/job';
 import { MAX_BASELINES, MAX_NOTES, addItem, normaliseBaseline, normaliseNote, removeItem } from './lib/plan';
 import { PREFIX, deleteHistory, indexEntry, loadIndex, saveIndex, updateIndex } from './lib/store';
+import { MIRROR_INDEX, deleteMirror, getMirror, mirrorDoc, mirrorIndex, mirrorKey, putMirror, viewerAsApp } from './lib/mirror';
 
 // FRG-48 (v2, sized with scripts/capacity.mjs for the Forge free tier): charts are computed in the browser (requestJira as
 // the viewer - no function compute); the server stores burnups and daily totals. Scheduled trigger (daily) and the widget
@@ -112,6 +113,20 @@ async function burnupList() {
 const indexPut = (b) => updateIndex(kvs, b, allBurnups);
 const indexDrop = (b) => updateIndex(kvs, b, allBurnups, true);
 
+// ---------- copy for the Confluence macro (FRG-56, lib/mirror.js) ----------
+// Never fails the caller: a missing copy only means the macro shows the previous state until the next change / snapshot.
+async function mirror(id) {
+  try {
+    const b = await kvs.get(`${PREFIX}${id}`);
+    if (!b) { await deleteMirror(appJira, mirrorKey(id)); return; }
+    await putMirror(appJira, mirrorKey(id), mirrorDoc(b, await kvs.get(`hist:${id}`)));
+  } catch (e) { console.error(`mirror ${id}: ${e.message}`); }
+}
+async function mirrorList() {
+  try { await putMirror(appJira, MIRROR_INDEX, mirrorIndex(await burnupList())); } catch (e) { console.error(`mirror index: ${e.message}`); }
+}
+const mirrorAll = (id, withIndex = true) => Promise.all([mirror(id), withIndex ? mirrorList() : null]);
+
 // ---------- metadata for the editor ----------
 
 define('getMeta', async () => {
@@ -181,6 +196,7 @@ define('saveBurnup', async ({ payload, context }) => {
     b = { ...b, name, config, updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, b);
     await indexPut(b);
+    await mirrorAll(b.id);
     if (fresh) {
       // new or changed scope/measure/lines: new history, first snapshot right away (backfill), then daily
       await deleteHistory(kvs, b.id);
@@ -198,6 +214,7 @@ define('shareBurnup', async ({ payload, context }) => {
     const next = { ...rest, share: normaliseShare(payload.share), updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, next);
     await indexPut(next);
+    await mirrorAll(b.id);
     return { burnup: view(next, context.accountId) };
   } catch (e) { return fail(e); }
 });
@@ -209,6 +226,7 @@ define('copyBurnup', async ({ payload, context }) => {
       created: new Date().toISOString(), updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, b);
     await indexPut(b);
+    await mirrorAll(b.id);
     await queueSnapshot(b.id);
     return { burnup: view(b, context.accountId) };
   } catch (e) { return fail(e); }
@@ -221,6 +239,7 @@ define('deleteBurnup', async ({ payload, context }) => {
     await kvs.delete(`${PREFIX}${b.id}`);
     await indexDrop(b);
     await deleteHistory(kvs, b.id, true);
+    await mirrorAll(b.id);
     return { ok: true };
   } catch (e) { return fail(e); }
 });
@@ -235,6 +254,7 @@ define('addBaseline', async ({ payload, context }) => {
     const baseline = normaliseBaseline(payload.baseline, new Date().toISOString().slice(0, 10));
     const next = { ...b, baselines: addItem(b.baselines, baseline, MAX_BASELINES) };
     await kvs.set(`${PREFIX}${b.id}`, next);
+    await mirror(b.id);
     return { baselines: next.baselines, added: baseline.id };
   } catch (e) { return fail(e); }
 });
@@ -245,6 +265,7 @@ define('deleteBaseline', async ({ payload, context }) => {
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete a baseline.' };
     const next = { ...b, baselines: removeItem(b.baselines, payload.baselineId) };
     await kvs.set(`${PREFIX}${b.id}`, next);
+    await mirror(b.id);
     return { baselines: next.baselines };
   } catch (e) { return fail(e); }
 });
@@ -259,6 +280,7 @@ define('addNote', async ({ payload, context }) => {
     if (!note) return { error: 'Write the note.' };
     const next = { ...b, notes: addItem(b.notes, note, MAX_NOTES) };
     await kvs.set(`${PREFIX}${b.id}`, next);
+    await mirror(b.id);
     return { notes: next.notes };
   } catch (e) { return fail(e); }
 });
@@ -269,6 +291,7 @@ define('deleteNote', async ({ payload, context }) => {
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete notes.' };
     const next = { ...b, notes: removeItem(b.notes, payload.noteId) };
     await kvs.set(`${PREFIX}${b.id}`, next);
+    await mirror(b.id);
     return { notes: next.notes };
   } catch (e) { return fail(e); }
 });
@@ -311,6 +334,32 @@ define('getEmbedded', async ({ payload, context }) => {
   } catch (e) { return fail(e); }
 });
 
+// ---------- Confluence macro (FRG-56) ----------
+// Runs in the Confluence installation: no Jira storage there - the burnups come from the copy in Jira app properties,
+// checked against the share settings as the app (groups, browse permission on shared projects) for the viewer.
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+define('listForMacro', async ({ context }) => {
+  try {
+    const idx = await getMirror(appJira, MIRROR_INDEX);
+    if (!idx) return { burnups: [], cut: false };
+    const viewer = await viewerAsApp(appJira, context.accountId, idx.burnups);
+    const visible = idx.burnups.filter((b) => canView(b, viewer)).sort((a, b) => a.name.localeCompare(b.name));
+    return { burnups: visible.map((b) => ({ id: b.id, name: b.name, mine: b.owner === context.accountId })), cut: Boolean(idx.cut) };
+  } catch (e) { return fail(e); }
+});
+
+define('getForMacro', async ({ payload, context }) => {
+  try {
+    const doc = await getMirror(appJira, mirrorKey(payload?.id || ''));
+    if (!doc) return { error: 'This burnup no longer exists, or it has not reached Confluence yet - open it in Jira (Apps > Burnups) and save it.' };
+    if (!canView(doc, await viewerAsApp(appJira, context.accountId, [doc]))) return { error: 'This burnup is not shared with you.' };
+    const asOf = DAY_RE.test(payload?.asOf || '') ? payload.asOf : '';
+    return { name: doc.name, config: { ...doc.config, ...(asOf ? { end: asOf } : {}) }, hist: doc.hist, baseline: doc.baseline, notes: doc.notes || [] };
+  } catch (e) { return fail(e); }
+});
+
 export const handler = resolver.getDefinitions();
 
 // ---------- snapshots (FRG-48) ----------
@@ -321,6 +370,7 @@ export async function snapshotAll() {
   const ids = (await burnupList()).map((b) => b.id);
   for (const part of chunk(ids, 50)) await snapshotQueue.push(part.map((id) => ({ body: { id, quick: false } })));
   console.log(`burnup snapshots queued: ${ids.length}`);
+  await mirrorList();   // FRG-56: the macro's picker, once a day
 }
 
 /** Queue consumer: one burnup, with the app's access (totals, keys and values only - no summaries). */
@@ -329,4 +379,5 @@ export async function snapshotOne(event) {
   if (!id) return;
   const r = await snapshotJob({ kv: kvs, rq: appJira, id: String(id), quick: event.body.quick === true });
   console.log(`snapshot ${id}: ${r.status}${r.issues !== undefined ? ` (${r.issues} issues)` : ''}`);
+  if (['created', 'updated', 'unchanged'].includes(r.status)) await mirror(String(id));   // FRG-56: fresh totals for Confluence
 }

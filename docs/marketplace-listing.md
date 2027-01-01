@@ -22,7 +22,7 @@ fill in the vendor details, links and screenshots before submitting.
 2. **Real scope history, not a guess** - daily snapshots keep issues that left the scope in the past and keep old
    estimates. A day-by-day scope log shows exactly what was added, removed or re-estimated.
 3. **Plan vs reality** - freeze a baseline, add notes for events, and see the predicted date with an 85% Monte Carlo
-   range and the chance of hitting your target. Export everything to Excel, or the chart to PowerPoint as a native, editable chart.
+   range and the chance of hitting your target. Put the same burnup on Confluence pages - live, or frozen on a date for status reports. Export everything to Excel, or the chart to PowerPoint as a native, editable chart.
 
 ## Description
 
