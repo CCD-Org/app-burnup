@@ -17,9 +17,9 @@ const App = () => {
   useEffect(() => { call('listBurnups').then(setLists); }, []);
   if (!lists) return <Spinner label="Loading burnups" />;
   if (lists.error) return <Errors errors={[lists.error]} />;
-  const options = [...lists.mine, ...lists.shared].filter((b) => b.embed).map((b) => ({ value: b.id, label: b.name }));
+  const options = [...lists.mine, ...lists.shared].map((b) => ({ value: b.id, label: b.name }));
   if (!options.length) {
-    return <Text>No burnup can be added to a dashboard yet. In Apps &gt; Burnups open a burnup, choose Share and tick Allow on dashboards.</Text>;
+    return <Text>No burnups yet. Create one in Apps &gt; Burnups, or ask a colleague to share theirs with you.</Text>;
   }
   const current = options.find((o) => o.value === config?.burnupId) || null;
   return (
@@ -27,7 +27,7 @@ const App = () => {
       <Label labelFor="widget-burnup">Burnup</Label>
       <Select inputId="widget-burnup" options={options} value={current}
         onChange={(o) => updateConfig({ ...(config || {}), burnupId: o?.value, name: o?.label })} />
-      <Text size="small" color="color.text.subtle">Everyone who can see this dashboard will see the chart and its totals.</Text>
+      <Text size="small" color="color.text.subtle">Only dashboard viewers this burnup is shared with see the chart (Apps &gt; Burnups &gt; Share); others see that it is not shared with them.</Text>
     </Stack>
   );
 };

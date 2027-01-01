@@ -504,7 +504,6 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
 
 export const ShareEditor = ({ burnup, onSaved, onCancel }) => {
   const [share, setShare] = useState(burnup.share);
-  const [embed, setEmbed] = useState(Boolean(burnup.embed));
   const [groups, setGroups] = useState([]);
   const [projects, setProjects] = useState([]);
   const [error, setError] = useState(null);
@@ -515,13 +514,13 @@ export const ShareEditor = ({ burnup, onSaved, onCancel }) => {
   const gOpts = [...groups, ...share.groups].filter((g, i, a) => a.findIndex((x) => x.id === g.id) === i).map((g) => ({ value: g.id, label: g.name || g.id }));
   const pOpts = [...projects, ...share.projects].filter((p, i, a) => a.findIndex((x) => x.id === p.id) === i).map((p) => ({ value: p.id, label: `${p.name} (${p.key})` }));
   const save = async () => {
-    const r = await call('shareBurnup', { id: burnup.id, share, embed });
+    const r = await call('shareBurnup', { id: burnup.id, share });
     if (r.error) setError(r.error); else onSaved(r.burnup);
   };
   return (
     <Stack space="space.200">
       <Heading as="h3">{`Share "${burnup.name}"`}</Heading>
-      <Text>Like Jira filters: people you share with can open the burnup and copy it; only you can change or delete it. Everyone sees only the issues they have access to.</Text>
+      <Text>Like Jira filters: people you share with can open the burnup, add it to dashboards and copy it; only you can change or delete it. Nobody else sees it - not in the app, not on a dashboard.</Text>
       {error && <Errors errors={[error]} />}
       <Checkbox label="Everyone on this site" isChecked={share.everyone} onChange={(e) => setShare({ ...share, everyone: e.target.checked })} />
       {!share.everyone && (
@@ -546,14 +545,10 @@ export const ShareEditor = ({ burnup, onSaved, onCancel }) => {
           </Stack>
         </Stack>
       )}
-      <Stack space="space.050">
-        <Heading size="small" as="h3">Dashboards</Heading>
-        <Checkbox label="Allow on dashboards" isChecked={embed} onChange={(e) => setEmbed(e.target.checked)} />
-        <Text size="small" color="color.text.subtle">
-          People you share with can add this burnup to a dashboard. Anyone who can see that dashboard then sees the chart and its totals,
-          counted with the app's access - also issues they cannot open themselves. Issue keys and summaries are never shown there.
-        </Text>
-      </Stack>
+      <Text size="small" color="color.text.subtle">
+        In the app everyone sees only the issues they can open. On dashboards the chart shows the daily totals counted with the
+        app's access - also issues a viewer cannot open - but never issue keys or summaries.
+      </Text>
       <Inline space="space.100">
         <Button appearance="primary" onClick={save}>Save sharing</Button>
         <Button appearance="subtle" onClick={onCancel}>Cancel</Button>

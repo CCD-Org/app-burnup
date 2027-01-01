@@ -13,7 +13,9 @@ Aplikacja **Atlassian Forge** zespolu **FRG**, budowana i wydawana przez platfor
   wartosc dla zadan bez estymacji do ustawienia (np. 1)
 - **Linie**: Scope; Done = wybrane statusy zakonczenia; dodatkowe linie z zestawow statusow (np. "Delivered" =
   Ready for UAT Deployment, In UAT Test, Ready for PROD, Done); Ideal (do daty docelowej); Forecast (tempo Done z 4 tygodni)
-- **Widget nowych dashboardow Jira** (`dashboards:widget`): pokazuje wybrany burnup kazdemu, kto widzi dashboard, jesli wlasciciel zaznaczyl "Allow on dashboards" (Share); liczony z dostepem aplikacji, tylko sumy. Klasyczny gadzet usuniety (modul wycofywany 17.05.2027)
+- **Widget nowych dashboardow Jira** (`dashboards:widget`): pokazuje wybrany burnup tym widzom dashboardu, ktorym burnup
+  jest udostepniony (FRG-58: ustawienia Share to jedyna bariera - w aplikacji i na kazdym dashboardzie); dzienne sumy
+  liczone z dostepem aplikacji (same agregaty, bez kluczy i tytulow zadan)
 - **Wykres** w stylu raportow wersji Jira: linie schodkowe, wypelnione pole Done, przerywane Ideal i Forecast, znaczniki Today / Target,
   tooltip; kolory i tryb ciemny z tokenow Atlassian. Statyczna aplikacja w `<Frame>` (`static/chart`), budowana `npm run build`
   (esbuild; skrypt `prepare` buduje ja automatycznie przy `npm ci` w CI i przy deploy platformy); widok tabeli z danymi

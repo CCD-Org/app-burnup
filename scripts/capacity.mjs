@@ -105,7 +105,7 @@ export function countingKv() {
 const CONFIG = { scope: { type: 'jql', jql: 'project = CAP', issueKey: '', includeSubtasks: true, filterJql: '' },
   measure: { type: 'storyPoints', fieldId: '' }, unestimated: 0, doneStatuses: ['5'], lines: [{ name: 'In progress', statuses: ['3', '4'] }], start: '', end: '', target: '' };
 const DOC = { id: 'kx1', owner: '5b10ac8d82e05b22cc7d4ef5', name: 'Release 2027.1 burnup', share: { everyone: false, users: [], groups: [{ id: 'g1', name: 'jira-software-users' }], projects: [] },
-  embed: true, config: CONFIG, created: '2026-12-01T10:00:00.000Z', updated: '2026-12-20T10:00:00.000Z' };
+  config: CONFIG, created: '2026-12-01T10:00:00.000Z', updated: '2026-12-20T10:00:00.000Z' };
 
 async function timed(fn) {
   const t = process.hrtime.bigint();
@@ -148,10 +148,10 @@ export async function measure(n) {
   churn(project);
   const quickChanged = await run({ now: at(3, 4), quick: true });
 
-  // widget view: getEmbedded reads the burnup + totals, no Jira
+  // widget view: getEmbedded reads the burnup + totals and checks sharing (/myself, FRG-58); no issue data from Jira
   kv.reset();
   const w = await timed(async () => { await kv.get(`burnup:${DOC.id}`); await kv.get(`hist:${DOC.id}`); });
-  const widget = cost({ calls: 0, latencyMs: 0 }, kv, w.cpuS);
+  const widget = cost({ calls: 1, latencyMs: LATENCY_MS.other }, kv, w.cpuS);
   // app view: getBurnup reads the burnup + totals and checks sharing (/myself); the chart itself is computed in the browser
   kv.reset();
   const a2 = await timed(async () => { await kv.get(`burnup:${DOC.id}`); await kv.get(`hist:${DOC.id}`); });

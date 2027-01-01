@@ -17,8 +17,8 @@ fill in the vendor details, links and screenshots before submitting.
 ## Highlights (3)
 
 1. **Build once, show everywhere** - save a burnup for an Epic, a release, a hierarchy or any JQL, share it like a filter
-   (users, groups, projects) and put it on any Jira dashboard. Viewers on dashboards see the chart even without access to
-   every issue - totals only, never issue details.
+   (users, groups, projects) and put it on any Jira dashboard. Sharing is the one guardrail: only people it is shared with
+   see it, in the app and on dashboards - where they see totals, never issue details.
 2. **Real scope history, not a guess** - daily snapshots keep issues that left the scope in the past and keep old
    estimates. A day-by-day scope log shows exactly what was added, removed or re-estimated.
 3. **Plan vs reality** - freeze a baseline, add notes for events, and see the predicted date with an 85% Monte Carlo
@@ -55,7 +55,7 @@ Burnup Charts works for anything you can describe: everything below an Epic or I
 1. Burnup page: Epic burnup with status line, target, baseline, notes and Monte Carlo band
 2. Scope changes list under the chart
 3. Editor: scope below an Epic, measure story points, status lines
-4. Sharing like filters + "Allow on dashboards"
+4. Sharing like filters (users, groups, projects)
 5. Dashboard with two burnup widgets
 6. Excel export opened (Summary and Scope changes sheets)
 

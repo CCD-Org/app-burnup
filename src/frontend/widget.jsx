@@ -3,8 +3,8 @@ import ForgeReconciler, { SectionMessage, Spinner, Text } from '@forge/react';
 import { useWidgetConfig, useWidgetContext } from '@forge/hooks/dashboards';
 import { BurnupChart, LicenseMessage, useLicenseBlock } from './components';
 
-// Widget for the new Jira dashboards (dashboards:widget): shows one saved burnup (chosen in widget-edit.jsx) to anyone
-// who can see the dashboard, if its owner allowed it on dashboards; computed with the app's access (aggregates only).
+// Widget for the new Jira dashboards (dashboards:widget): shows one saved burnup (chosen in widget-edit.jsx) to the
+// dashboard viewers the burnup is shared with (FRG-58); stored daily totals counted with the app's access (aggregates only).
 const App = () => {
   const { config } = useWidgetConfig();
   const widget = useWidgetContext();
@@ -15,7 +15,7 @@ const App = () => {
   if (!burnupId) {
     return (
       <SectionMessage appearance="information" title="Choose a burnup">
-        <Text>Edit this widget and pick a burnup. Only burnups whose owner allowed them on dashboards are listed (Apps &gt; Burnups &gt; Share).</Text>
+        <Text>Edit this widget and pick a burnup. You can pick your own burnups and those shared with you.</Text>
       </SectionMessage>
     );
   }
