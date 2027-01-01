@@ -53,6 +53,13 @@ modules:
     - key: daily-snapshots
       function: snapshot-all
       interval: day
+  trigger:
+    # FRG-61: after install / upgrade the tracked-issues list and the Confluence index are written at once
+    - key: app-lifecycle
+      function: lifecycle
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
   consumer:
     - key: snapshot-consumer
       queue: burnup-snapshots
@@ -62,6 +69,8 @@ modules:
       handler: index.handler
     - key: snapshot-all
       handler: index.snapshotAll
+    - key: lifecycle
+      handler: index.lifecycle
     - key: snapshot-one
       handler: index.snapshotOne
       timeoutSeconds: 900
