@@ -367,6 +367,24 @@ export function shareSummary(share) {
   return parts.join('; ') || 'Private';
 }
 
+// ---------- simple editor (FRG-60) ----------
+
+const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
+/** Advanced settings that differ from the defaults (JQL scope, filter, levels, Done, lines, custom field, period). */
+export function advancedChanges(config, defaultDone = []) {
+  const s = config.scope;
+  const out = [];
+  if (s.type === 'jql') out.push('JQL scope');
+  if (s.filterJql) out.push('filter');
+  if (!s.levels || !sameSet(s.levels, [0])) out.push('levels');
+  if (defaultDone.length && !sameSet(config.doneStatuses.map(String), defaultDone.map(String))) out.push('Done statuses');
+  if (config.lines.length) out.push('status lines');
+  if (config.measure.type === 'field' || (config.measure.type !== 'count' && Number(config.unestimated) !== 0)) out.push('measure');
+  if (config.start || config.end) out.push('period');
+  return out;
+}
+
 export const scopeSummary = (scope) => {
   const counting = scope.levels ? `counting ${levelsLabel(scope.levels)}` : '';
   return scope.type === 'issue'

@@ -43,6 +43,10 @@ Jak liczone (`src/lib/burnup.js`):
   0 poziom story, 1 Epic, 2+ poziomy Premium np. Initiative) i pozwala wybrac liczone poziomy (domyslnie poziom story).
   Zakres pod zadaniem idzie przez pole `parent` do najnizszego liczonego poziomu (bez szukania ponizej); dla JQL poziomy
   filtruja wynik. Burnupy zapisane wczesniej licza wszystkie poziomy, dopoki wlasciciel nie zapisze ich z wyborem poziomow
+- **Prosto domyslnie (FRG-60)**: edytor pokazuje tylko zadanie glowne, miare (zadania / story points), date docelowa
+  i opcjonalna nazwe (pusta = klucz + tytul zadania). Reszta w "Advanced settings" z domyslnymi: poziom story, statusy
+  z kategorii Done, bez linii statusow, cala historia; otwiera sie sama, gdy burnup ma inne ustawienia. Strona burnupa:
+  4 kluczowe liczby (Done %, Remaining, Likely done by, szansa na termin), reszta pod "Show details"
 - **MVP pod Marketplace (FRG-49..57)**:
   - dziennik zmian zakresu (FRG-49): `changes:<id>:<miesiac>` z dziennego joba; klucze z serwera, podsumowania w przegladarce
     jako uzytkownik (`/issue/bulkfetch`) - zmian zadan niewidocznych dla niego nie wypisujemy
