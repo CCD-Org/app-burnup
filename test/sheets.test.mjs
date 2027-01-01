@@ -13,7 +13,7 @@ test('Excel: summary, burnup, issues, visible scope changes only, notes', () => 
   const data = { ...chart, measureLabel: 'Story points', notes: [{ id: 'n', day: '2027-01-10', text: 'Client added scope' }], history: null };
   const sheets = burnupSheets({
     name: 'Release 1', data,
-    issues: [{ key: 'T-1', value: 3, estimated: true, status: 'Done' }, { key: 'T-2', value: 2, estimated: true, status: 'To Do' }],
+    issues: [{ key: 'T-1', type: 'Story', value: 3, estimated: true, status: 'Done' }, { key: 'T-2', value: 2, estimated: true, status: 'To Do' }],
     summaries: { 'T-1': 'Login', 'T-2': 'Logout', 'T-3': 'Search' },
     changes: { rows: [{ day: '2027-01-12', kind: 'added', key: 'T-3' }, { day: '2027-01-11', kind: 'removed', key: 'SECRET-1' }], cut: [] },
   });
@@ -22,7 +22,7 @@ test('Excel: summary, burnup, issues, visible scope changes only, notes', () => 
   assert.equal(sum.Scope, 5);
   assert.equal(sum['Scope vs baseline'], 1);
   assert.deepEqual(sheets[1].rows[0], ['Date', 'Scope', 'Done', 'Baseline']);
-  assert.deepEqual(sheets[2].rows[1], ['T-1', 'Login', 'Done', 3, 'yes']);
+  assert.deepEqual(sheets[2].rows[1], ['T-1', 'Story', 'Login', 'Done', 3, 'yes']);
   const changes = sheets[3].rows;
   assert.deepEqual(changes[1], ['2027-01-12', 'Added', 'T-3', 'Search', '', '']);
   assert.ok(!JSON.stringify(changes).includes('SECRET-1'));

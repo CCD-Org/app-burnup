@@ -3,7 +3,7 @@ import api, { assumeTrustedRoute, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import {
-  EMPTY_SHARE, canEdit, canView, chunk, defaultDoneStatuses, normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary,
+  EMPTY_SHARE, canEdit, canView, chunk, defaultDoneStatuses, hierarchyLevels, normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary,
   statusOptions,
 } from './lib/burnup';
 import { CHANGE_MONTHS, HOUR_MS, changeRows, historyKey, monthsBack } from './lib/history';
@@ -116,9 +116,11 @@ const indexDrop = (b) => updateIndex(kvs, b, allBurnups, true);
 
 define('getMeta', async () => {
   try {
-    const [statuses, fields] = await Promise.all([jira('GET', route`/rest/api/3/status`), jira('GET', route`/rest/api/3/field`)]);
+    const [statuses, fields, types] = await Promise.all([jira('GET', route`/rest/api/3/status`), jira('GET', route`/rest/api/3/field`),
+      jira('GET', route`/rest/api/3/issuetype`)]);
     const storyPoints = fields.filter((f) => ['Story point estimate', 'Story Points'].includes(f.name)).map((f) => f.name);
-    return { statuses: statusOptions(statuses), defaultDone: defaultDoneStatuses(statuses), fields: numberFields(fields), storyPoints };
+    return { statuses: statusOptions(statuses), defaultDone: defaultDoneStatuses(statuses), fields: numberFields(fields), storyPoints,
+      levels: hierarchyLevels(types) };
   } catch (e) { return fail(e); }
 });
 
