@@ -33,8 +33,8 @@ export function burnupSheets({ name, data, issues = [], summaries = {}, changes 
   sheets.push({ name: 'Burnup', rows: [['Date', ...data.lines], ...dates.map((d) => [d, ...data.lines.map((l) => v(at.get(`${l}|${d}`)))])] });
 
   if (issues.length) {
-    sheets.push({ name: 'Issues', rows: [['Key', 'Summary', 'Status', data.measureLabel || 'Value', 'Estimated'],
-      ...issues.map((i) => [i.key, summaries[i.key] || '', i.status || '', i.value, i.estimated ? 'yes' : 'no (default value)'])] });
+    sheets.push({ name: 'Issues', rows: [['Key', 'Type', 'Summary', 'Status', data.measureLabel || 'Value', 'Estimated'],
+      ...issues.map((i) => [i.key, i.type || '', summaries[i.key] || '', i.status || '', i.value, i.estimated ? 'yes' : 'no (default value)'])] });
   }
   if (changes) {
     const seen = changes.rows.filter((r) => summaries[r.key] !== undefined);

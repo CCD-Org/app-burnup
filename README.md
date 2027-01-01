@@ -39,6 +39,10 @@ Jak liczone (`src/lib/burnup.js`):
     brak zmian = tylko czas; zmiany = dzisiejsze sumy od nowa
 - **Pojemnosc**: `npm run capacity [-- --budget 1 --only small,medium]` - model zuzycia (kod aplikacji na syntetycznej Jira
   i liczacym KVS) vs darmowy limit; `test/capacity.test.mjs` pilnuje w CI: small w limicie, medium < $0.10/mies.
+- **Poziomy hierarchii (FRG-59)**: edytor czyta hierarchie typow z Jira (`/issuetype`, `hierarchyLevel`: -1 sub-task,
+  0 poziom story, 1 Epic, 2+ poziomy Premium np. Initiative) i pozwala wybrac liczone poziomy (domyslnie poziom story).
+  Zakres pod zadaniem idzie przez pole `parent` do najnizszego liczonego poziomu (bez szukania ponizej); dla JQL poziomy
+  filtruja wynik. Burnupy zapisane wczesniej licza wszystkie poziomy, dopoki wlasciciel nie zapisze ich z wyborem poziomow
 - **MVP pod Marketplace (FRG-49..57)**:
   - dziennik zmian zakresu (FRG-49): `changes:<id>:<miesiac>` z dziennego joba; klucze z serwera, podsumowania w przegladarce
     jako uzytkownik (`/issue/bulkfetch`) - zmian zadan niewidocznych dla niego nie wypisujemy

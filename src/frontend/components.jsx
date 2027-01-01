@@ -364,7 +364,7 @@ const values = (sel) => (Array.isArray(sel) ? sel : sel ? [sel] : []).map((o) =>
 export const emptyBurnup = (meta) => ({
   name: '',
   config: {
-    scope: { type: 'issue', issueKey: '', includeSubtasks: true, filterJql: '', jql: '' },
+    scope: { type: 'issue', issueKey: '', includeSubtasks: false, filterJql: '', jql: '', levels: [0] },
     measure: { type: 'count', fieldId: '' },
     unestimated: 0,
     doneStatuses: meta?.defaultDone || [],
@@ -395,6 +395,18 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
   const setMeasure = (patch) => set({ measure: { ...cfg.measure, ...patch } });
   const setLine = (i, patch) => set({ lines: cfg.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
   const fieldOptions = meta.fields.map((f) => ({ value: f.id, label: f.name }));
+  // FRG-59: burnups saved before the level choice count every level (sub-tasks as set) - shown that way until saved
+  const levels = cfg.scope.levels || (meta.levels || []).map((l) => l.level).filter((l) => l !== -1 || cfg.scope.includeSubtasks);
+  const toggleLevel = (level, on) => setScope({ levels: on ? [...new Set([...levels, level])] : levels.filter((l) => l !== level) });
+  const levelPicker = (
+    <Stack space="space.050">
+      <Label labelFor="b-level-0">Count these levels</Label>
+      {(meta.levels || []).map((l) => (
+        <Checkbox key={l.level} id={`b-level-${l.level}`} label={l.name} isChecked={levels.includes(l.level)} onChange={(e) => toggleLevel(l.level, e.target.checked)} />
+      ))}
+      <Text size="small" color="color.text.subtle">From your Jira hierarchy. Usually the story level: Epics and levels above only group the work. Levels above Epic (e.g. Initiative) come with Jira Premium.</Text>
+    </Stack>
+  );
 
   const save = async () => {
     setSaving(true);
@@ -420,17 +432,18 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
             <Stack space="space.100">
               <Label labelFor="b-top">Top issue key</Label>
               <Textfield id="b-top" value={cfg.scope.issueKey} placeholder="e.g. CCD-18" onChange={(e) => setScope({ issueKey: e.target.value })} />
-              <Checkbox label="Include sub-tasks" isChecked={cfg.scope.includeSubtasks} onChange={(e) => setScope({ includeSubtasks: e.target.checked })} />
               <Label labelFor="b-filter">Only issues matching (optional JQL)</Label>
               <TextArea id="b-filter" value={cfg.scope.filterJql} minimumRows={1} isMonospaced placeholder="e.g. issuetype != Bug"
                 onChange={(e) => setScope({ filterJql: e.target.value })} />
-              <Text size="small" color="color.text.subtle">All issues below the top issue are counted, level by level (child issues, their children, sub-tasks). The top issue itself is not counted.</Text>
+              <Text size="small" color="color.text.subtle">Issues below the top issue (Epic, Initiative or any level), found level by level; the top issue itself is not counted.</Text>
+              {levelPicker}
             </Stack>
           ) : (
             <Stack space="space.100">
               <Label labelFor="b-jql">JQL</Label>
               <TextArea id="b-jql" value={cfg.scope.jql} minimumRows={2} isMonospaced placeholder='e.g. fixVersion = "R-2027-03-16"'
                 onChange={(e) => setScope({ jql: e.target.value })} />
+              {levelPicker}
             </Stack>
           )}
         </Stack>

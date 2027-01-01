@@ -28,7 +28,7 @@ const round = (n) => Math.round(n * 100) / 100;
 export const STORY_POINT_NAMES = ['Story point estimate', 'Story Points'];
 
 export const DEFAULT_CONFIG = {
-  scope: { type: 'issue', issueKey: '', includeSubtasks: true, filterJql: '', jql: '' },
+  scope: { type: 'issue', issueKey: '', includeSubtasks: false, filterJql: '', jql: '', levels: [0] },
   measure: { type: 'count', fieldId: '' },
   unestimated: 0,
   doneStatuses: [],
@@ -37,6 +37,47 @@ export const DEFAULT_CONFIG = {
 };
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
+
+// ---------- hierarchy (FRG-59) ----------
+// Jira's issue type hierarchy: hierarchyLevel -1 sub-task, 0 story level (Story, Task, Bug...), 1 Epic, 2+ levels above
+// Epic (Jira Premium, e.g. Initiative). One `parent` field links every level, so the scope is walked level by level.
+
+export const MAX_LEVEL = 20;
+
+/** Levels counted in a burnup: unique integers -1..MAX_LEVEL, highest first; not an array = null (all levels, as before). */
+export function normaliseLevels(v) {
+  if (!Array.isArray(v)) return null;
+  return [...new Set(v.map(Number).filter((n) => Number.isInteger(n) && n >= -1 && n <= MAX_LEVEL))].sort((a, b) => b - a);
+}
+
+/** Hierarchy level of an issue from its issuetype field (missing = story level). */
+export const levelOf = (issue) => {
+  const n = Number(issue?.fields?.issuetype?.hierarchyLevel);
+  return Number.isInteger(n) ? n : (issue?.fields?.issuetype?.subtask ? -1 : 0);
+};
+
+const PREFERRED = ['Initiative', 'Epic', 'Story', 'Task', 'Bug', 'Sub-task', 'Subtask'];
+
+/** /rest/api/3/issuetype -> [{ level, name, types }] highest first; name from the level's issue types. */
+export function hierarchyLevels(issueTypes) {
+  const byLevel = new Map();
+  for (const t of issueTypes || []) {
+    const level = Number.isInteger(t.hierarchyLevel) ? t.hierarchyLevel : (t.subtask ? -1 : 0);
+    if (!byLevel.has(level)) byLevel.set(level, new Set());
+    byLevel.get(level).add(t.name);
+  }
+  return [...byLevel.entries()].sort((a, b) => b[0] - a[0]).map(([level, set]) => {
+    const types = [...set].sort((a, b) => {
+      const ia = PREFERRED.indexOf(a); const ib = PREFERRED.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    const shown = types.slice(0, 4).join(', ') + (types.length > 4 ? ` +${types.length - 4}` : '');
+    return { level, types, name: level === -1 ? `Sub-tasks (${shown})` : level === 0 ? `Story level (${shown})` : shown };
+  });
+}
+
+const LEVEL_WORD = { '-1': 'sub-tasks', 0: 'story level', 1: 'epics' };
+export const levelsLabel = (levels) => levels.map((l) => LEVEL_WORD[l] || `level ${l}`).join(', ');
 const ids = (v) => (Array.isArray(v) ? [...new Set(v.map(String).filter(Boolean))] : []);
 
 /** Cleans a configuration coming from the UI or storage; returns { config, errors }. */
@@ -50,6 +91,7 @@ export function normaliseConfig(raw = {}) {
       includeSubtasks: s.includeSubtasks !== false,
       filterJql: str(s.filterJql),
       jql: str(s.jql),
+      levels: normaliseLevels(s.levels),
     },
     measure: { type: ['count', 'storyPoints', 'field'].includes(m.type) ? m.type : 'count', fieldId: str(m.fieldId) },
     unestimated: Number.isFinite(Number(raw.unestimated)) && raw.unestimated !== '' ? Number(raw.unestimated) : 0,
@@ -60,7 +102,11 @@ export function normaliseConfig(raw = {}) {
     end: isDay(raw.end) ? raw.end : '',
     target: isDay(raw.target) ? raw.target : '',
   };
+  // with a level choice the sub-task level decides whether sub-tasks are searched at all
+  if (config.scope.levels) config.scope.includeSubtasks = config.scope.levels.includes(-1);
+  else delete config.scope.levels;
   const errors = [];
+  if (config.scope.levels && !config.scope.levels.length) errors.push('Scope: choose at least one level to count.');
   if (config.scope.type === 'issue' && !/^[A-Z][A-Z0-9_]*-\d+$/.test(config.scope.issueKey)) errors.push('Scope: enter the key of the top issue, e.g. CCD-18.');
   if (config.scope.type === 'jql' && !config.scope.jql) errors.push('Scope: enter a JQL query.');
   if (config.measure.type === 'field' && !config.measure.fieldId) errors.push('Measure: choose a custom field.');
@@ -321,6 +367,9 @@ export function shareSummary(share) {
   return parts.join('; ') || 'Private';
 }
 
-export const scopeSummary = (scope) => (scope.type === 'issue'
-  ? `Below ${scope.issueKey}${scope.includeSubtasks ? ' (with sub-tasks)' : ''}${scope.filterJql ? `, filter: ${scope.filterJql}` : ''}`
-  : scope.jql);
+export const scopeSummary = (scope) => {
+  const counting = scope.levels ? `counting ${levelsLabel(scope.levels)}` : '';
+  return scope.type === 'issue'
+    ? `Below ${scope.issueKey}${counting ? `, ${counting}` : scope.includeSubtasks ? ' (with sub-tasks)' : ''}${scope.filterJql ? `, filter: ${scope.filterJql}` : ''}`
+    : `${scope.jql}${counting ? ` (${counting})` : ''}`;
+};
