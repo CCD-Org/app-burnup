@@ -184,22 +184,37 @@ export function axis(start, end, step) {
 }
 
 /**
- * points: [{ key, created, value, estimated, timeline, periods?, values? }] (periods/values: FRG-48 snapshots)
+ * points: [{ key, created, value, estimated, timeline, periods?, values? }]
  * opts: { doneStatuses, lines: [{ name, statuses }], start?, end?, target?, today }
  */
 export function buildBurnup(points, opts) {
+  const end = isDay(opts.end) ? opts.end : opts.today;
+  const done = new Set((opts.doneStatuses || []).map(String));
+  const extra = (opts.lines || []).map((l) => ({ name: l.name, set: new Set(l.statuses.map(String)) }));
+  const inSet = (set, d) => round(points.reduce((s, p) => (inScope(p, d) && set.has(statusAt(p.timeline, d)) ? s + valueAt(p, d) : s), 0));
+  return assemble(opts, {
+    earliest: points.reduce((m, p) => (p.created && p.created < m ? p.created : m), end),
+    names: extra.map((l) => l.name),
+    scopeAt: (d) => round(points.reduce((s, p) => (inScope(p, d) ? s + valueAt(p, d) : s), 0)),
+    lineAt: (i, d) => inSet(extra[i].set, d),
+    doneAt: (d) => inSet(done, d),
+    issues: points.filter((p) => inScope(p, end)).length,
+    unestimated: points.filter((p) => inScope(p, end) && !p.estimated).length,
+  });
+}
+
+/**
+ * Axis, lines, ideal line, forecast and summary from line values on any day (FRG-48: shared by the live chart and the
+ * chart from stored daily totals). f: { earliest, names, scopeAt(d), lineAt(i, d), doneAt(d), issues, unestimated }
+ */
+export function assemble(opts, f) {
   const today = opts.today;
   const end = isDay(opts.end) ? opts.end : today;
-  const earliest = points.reduce((m, p) => (p.created && p.created < m ? p.created : m), end);
-  let start = isDay(opts.start) ? opts.start : earliest;
+  let start = isDay(opts.start) ? opts.start : f.earliest;
   if (start >= end) start = addDays(end, -14);
   if (daysBetween(start, end) > MAX_DAYS) start = addDays(end, -MAX_DAYS);
   const target = isDay(opts.target) && opts.target > start ? opts.target : null;
-
-  const done = new Set((opts.doneStatuses || []).map(String));
-  const extra = (opts.lines || []).map((l) => ({ name: l.name, set: new Set(l.statuses.map(String)) }));
-  const scopeAt = (d) => round(points.reduce((s, p) => (inScope(p, d) ? s + valueAt(p, d) : s), 0));
-  const inSet = (set, d) => round(points.reduce((s, p) => (inScope(p, d) && set.has(statusAt(p.timeline, d)) ? s + valueAt(p, d) : s), 0));
+  const { scopeAt, doneAt } = f;
 
   const span = daysBetween(start, end);
   const step = stepFor(span);
@@ -207,15 +222,15 @@ export function buildBurnup(points, opts) {
   const series = [];
   for (const d of days) {
     series.push({ date: d, line: 'Scope', value: scopeAt(d) });
-    for (const l of extra) series.push({ date: d, line: l.name, value: inSet(l.set, d) });
-    series.push({ date: d, line: 'Done', value: inSet(done, d) });
+    f.names.forEach((name, i) => series.push({ date: d, line: name, value: f.lineAt(i, d) }));
+    series.push({ date: d, line: 'Done', value: doneAt(d) });
   }
 
   const scope = scopeAt(end);
-  const doneNow = inSet(done, end);
-  const doneAtStart = inSet(done, start);
+  const doneNow = doneAt(end);
+  const doneAtStart = doneAt(start);
   const window = Math.min(28, Math.max(span, 1));
-  const velocity = Math.max(0, (doneNow - inSet(done, addDays(end, -window))) / window);
+  const velocity = Math.max(0, (doneNow - doneAt(addDays(end, -window))) / window);
   const remaining = round(Math.max(scope - doneNow, 0));
   const forecast = remaining === 0 ? end : velocity > 0 ? addDays(end, Math.ceil(remaining / velocity)) : null;
 
@@ -238,15 +253,15 @@ export function buildBurnup(points, opts) {
 
   return {
     start, end, target, step, today,
-    lines: ['Scope', ...extra.map((l) => l.name), 'Done', ...(target ? ['Ideal'] : []), ...(forecast && forecast > end && remaining > 0 ? ['Forecast'] : [])],
+    lines: ['Scope', ...f.names, 'Done', ...(target ? ['Ideal'] : []), ...(forecast && forecast > end && remaining > 0 ? ['Forecast'] : [])],
     series: series.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)),
     summary: {
-      issues: points.filter((p) => inScope(p, end)).length,
-      unestimated: points.filter((p) => inScope(p, end) && !p.estimated).length,
+      issues: f.issues,
+      unestimated: f.unestimated,
       scope, done: doneNow, remaining,
       percent: scope ? Math.round((doneNow / scope) * 100) : 0,
       scopeChange: round(scope - scopeAt(start)),
-      extra: extra.map((l) => ({ name: l.name, value: inSet(l.set, end) })),
+      extra: f.names.map((name, i) => ({ name, value: f.lineAt(i, end) })),
       velocityPerWeek: round(velocity * 7),
       forecast,
       onTrack: target && forecast ? forecast <= target : null,

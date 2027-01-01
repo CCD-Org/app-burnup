@@ -1,11 +1,23 @@
 // Chart data from Jira (moved from index.js for capacity tests, FRG-48). rq(method, path, body) -> JSON; paths are plain
 // strings built only from validated values (issue keys checked by normaliseConfig, ids numeric) - index.js wraps them.
 import { buildBurnup, chunk, childrenJql, keyList, measureFieldIds, measureValue, statusTimeline, toDay } from './burnup.js';
-import { mergePoints } from './snapshots.js';
+import { applyHistory } from './history.js';
 
 export const MAX_ISSUES = 5000;
 export const MAX_DEPTH = 6;
 export const TIME_BUDGET_MS = 20000;
+export const BROWSER_BUDGET_MS = 120000;   // browser: no function time limit
+
+/** fetch-like request(path, init) (requestJira from @forge/bridge) -> rq(method, path, body) -> JSON, Jira's error message. */
+export function jiraClient(request) {
+  return async (method, path, body) => {
+    const res = await request(path, { method, headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!res.ok) throw new Error([...(data.errorMessages || []), ...Object.values(data.errors || {})].join('; ') || `Jira HTTP ${res.status}`);
+    return data;
+  };
+}
 const today = () => new Date().toISOString().slice(0, 10);
 
 async function search(rq, jql, fields, budget) {
@@ -76,30 +88,51 @@ async function statusHistories(rq, issues) {
 }
 
 /** Issues in scope today as chart points (+ field list for the measure label). */
-export async function collect(config, rq, budgetMs = TIME_BUDGET_MS) {
+/**
+ * Issues in scope as chart points (+ field list for the measure label).
+ * withHistory = false (daily totals, FRG-48): no changelog - only today's status counts, so it is not loaded.
+ */
+export async function collect(config, rq, budgetMs = TIME_BUDGET_MS, withHistory = true) {
   const started = Date.now();
   const budget = () => Date.now() - started > budgetMs;
   const allFields = await rq('GET', `/rest/api/3/field`);
   const fieldIds = measureFieldIds(config.measure, allFields);
   if (config.measure.type === 'storyPoints' && !fieldIds.length) throw new Error('No story point field on this site - use a custom field.');
   const { issues, truncated } = await scopeIssues(rq, config.scope, ['created', 'status', 'resolutiondate', ...fieldIds], budget);
-  const histories = issues.length ? await statusHistories(rq, issues) : new Map();
+  const histories = withHistory && issues.length ? await statusHistories(rq, issues) : new Map();
   const points = issues.map((i) => ({
     key: i.key,
     created: toDay(i.fields.created),
-    timeline: statusTimeline(i.fields.created, i.fields.status?.id, histories.get(String(i.id)), i.fields.resolutiondate),
+    // without history: the current status from creation (only today is evaluated)
+    timeline: withHistory
+      ? statusTimeline(i.fields.created, i.fields.status?.id, histories.get(String(i.id)), i.fields.resolutiondate)
+      : [{ day: toDay(i.fields.created), status: String(i.fields.status?.id) }],
     ...measureValue(i.fields, config.measure, fieldIds, config.unestimated),
   }));
-  return { points, allFields, truncated };
+  return { points, allFields, truncated, label: measureLabel(config, allFields) };
 }
 
-/** Chart; ledger (FRG-48) adds issues that left the scope, join days and value history to the past. */
-export async function compute(config, rq, ledger = null, day = today()) {
-  const { points, allFields, truncated } = await collect(config, rq);
-  const chart = buildBurnup(mergePoints(points, ledger, day), { ...config, today: day });
-  const label = config.measure.type === 'count' ? 'Issue count'
-    : config.measure.type === 'storyPoints' ? 'Story points'
-      : allFields.find((f) => f.id === config.measure.fieldId)?.name || config.measure.fieldId;
-  return { ...chart, measureLabel: label, truncated, history: ledger ? { since: ledger.started, updated: ledger.updated } : null };
+export const measureLabel = (config, allFields) => (config.measure.type === 'count' ? 'Issue count'
+  : config.measure.type === 'storyPoints' ? 'Story points'
+    : allFields.find((f) => f.id === config.measure.fieldId)?.name || config.measure.fieldId);
+
+/** Live chart (browser, as the viewer); hist (FRG-48) replaces days since the first snapshot with the stored daily totals. */
+export async function compute(config, rq, hist = null, day = today(), budgetMs = TIME_BUDGET_MS) {
+  const { points, truncated, label } = await collect(config, rq, budgetMs);
+  const chart = applyHistory(buildBurnup(points, { ...config, today: day }), hist);
+  return { ...chart, measureLabel: label, truncated, history: hist ? { since: hist.since, at: hist.at } : null };
 }
 
+/**
+ * Cheap check (one request, approximate count): issues updated in the last `minutes` - in the scope itself for a JQL scope,
+ * else in the scope's projects (issues outside the hierarchy may count too: then the refresh just runs).
+ */
+export async function updatedCount(rq, scope, projects, minutes) {
+  const since = `updated >= -${Math.max(1, Math.ceil(minutes))}m`;
+  let jql;
+  if (scope.type === 'jql') jql = `(${scope.jql.replace(/\s+order\s+by\s[\s\S]*$/i, '')}) AND ${since}`;
+  else if (projects?.length) jql = `project in (${projects.map((p) => `"${p}"`).join(', ')}) AND ${since}`;
+  else return 1;
+  const r = await rq('POST', `/rest/api/3/search/approximate-count`, { jql });
+  return Number(r?.count ?? 1);
+}

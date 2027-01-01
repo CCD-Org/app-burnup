@@ -3,23 +3,18 @@ import api, { assumeTrustedRoute, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import {
-  EMPTY_SHARE, buildBurnup, canEdit, canEmbed, canView, childrenJql, chunk, defaultDoneStatuses, keyList, measureFieldIds, measureValue,
-  normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary, statusOptions, statusTimeline, toDay,
+  EMPTY_SHARE, canEdit, canEmbed, canView, chunk, defaultDoneStatuses, normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary,
+  statusOptions,
 } from './lib/burnup';
-import { updateLedger } from './lib/snapshots';
-import { collect as collectWith, compute as computeWith, MAX_ISSUES } from './lib/jira-data';
-import { deleteLedger, loadLedger, saveLedger } from './lib/ledger-store';
-const loadLedgerKv = (id) => loadLedger(kvs, id);
-const saveLedgerKv = (id, l) => saveLedger(kvs, id, l);
-const deleteLedgerKv = (id) => deleteLedger(kvs, id);
-const collect = (config, rq, budgetMs) => collectWith(config, rq, budgetMs);
-const compute = (config, rq, ledger) => computeWith(config, rq, ledger);
+import { HOUR_MS, historyKey } from './lib/history';
+import { snapshotJob } from './lib/job';
+import { PREFIX, deleteHistory, indexEntry, loadIndex, saveIndex, updateIndex } from './lib/store';
 
-const PREFIX = 'burnup:';
-// FRG-48: daily snapshots - scheduled trigger puts one event per burnup on the queue, the consumer (timeout 900 s) snapshots it
-const SNAPSHOT_BUDGET_MS = 600000;
+// FRG-48 (v2, sized with scripts/capacity.mjs for the Forge free tier): charts are computed in the browser (requestJira as
+// the viewer - no function compute); the server stores burnups and daily totals. Scheduled trigger (daily) and the widget
+// (totals older than an hour) put events on the queue; the consumer (timeout 900 s) takes the snapshot (lib/job.js).
 const snapshotQueue = new Queue({ key: 'burnup-snapshots' });
-const today = () => new Date().toISOString().slice(0, 10);
+const queueSnapshot = (id, quick = false) => snapshotQueue.push({ body: { id, quick } }).catch((e) => console.error(`snapshot ${id}: ${e.message}`));
 
 const resolver = new Resolver();
 
@@ -83,16 +78,22 @@ async function loadVisible(id, accountId) {
 
 const view = (b, accountId) => ({
   id: b.id, name: b.name, owner: b.owner, updated: b.updated, config: b.config, share: b.share || EMPTY_SHARE,
-  embed: canEmbed(b), scope: scopeSummary(b.config.scope), sharedWith: `${shareSummary(b.share)}${canEmbed(b) ? ' + dashboards' : ''}`,
+  embed: canEmbed(b), scope: b.config ? scopeSummary(b.config.scope) : b.scope,   // list entries come from the index (no config) sharedWith: `${shareSummary(b.share)}${canEmbed(b) ? ' + dashboards' : ''}`,
   editable: canEdit(b, accountId),
 });
 
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-// ---------- snapshot ledger (FRG-48): ledger:<id>:meta + ledger:<id>:<n> ----------
-
-/** History depends on what is counted and how: a changed scope or measure starts a new history. */
-const historyKey = (c) => JSON.stringify([c.scope, c.measure, c.unestimated]);
+/** All burnups from the index (built from storage once, when it does not exist yet). */
+async function burnupList() {
+  const list = await loadIndex(kvs);
+  if (list) return list;
+  const all = await allBurnups();
+  await saveIndex(kvs, all.map(indexEntry));
+  return all;
+}
+const indexPut = (b) => updateIndex(kvs, b, allBurnups);
+const indexDrop = (b) => updateIndex(kvs, b, allBurnups, true);
 
 // ---------- metadata for the editor ----------
 
@@ -122,7 +123,7 @@ resolver.define('searchProjects', async ({ payload }) => {
 
 resolver.define('listBurnups', async ({ context }) => {
   try {
-    const all = await allBurnups();
+    const all = await burnupList();
     const viewer = await viewerOf(context.accountId, all);
     const visible = all.filter((b) => canView(b, viewer)).sort((a, b) => a.name.localeCompare(b.name));
     return {
@@ -132,8 +133,13 @@ resolver.define('listBurnups', async ({ context }) => {
   } catch (e) { return fail(e); }
 });
 
+/** Burnup + its daily totals; the browser computes the live chart (lib/jira-data.js compute) and merges the totals. */
 resolver.define('getBurnup', async ({ payload, context }) => {
-  try { return { burnup: view(await loadVisible(payload.id, context.accountId), context.accountId) }; } catch (e) { return fail(e); }
+  try {
+    const b = await loadVisible(payload.id, context.accountId);
+    const hist = await kvs.get(`hist:${b.id}`);
+    return { burnup: view(b, context.accountId), hist: hist && hist.key === historyKey(b.config) ? hist : null };
+  } catch (e) { return fail(e); }
 });
 
 resolver.define('saveBurnup', async ({ payload, context }) => {
@@ -153,10 +159,11 @@ resolver.define('saveBurnup', async ({ payload, context }) => {
     }
     b = { ...b, name, config, updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, b);
+    await indexPut(b);
     if (fresh) {
-      // new or changed scope/measure: new history, first snapshot right away (backfill), then daily
-      await deleteLedgerKv(b.id);
-      await snapshotQueue.push({ body: { id: b.id } }).catch((e) => console.error(`snapshot ${b.id}: ${e.message}`));
+      // new or changed scope/measure/lines: new history, first snapshot right away (backfill), then daily
+      await deleteHistory(kvs, b.id);
+      await queueSnapshot(b.id);
     }
     return { burnup: view(b, context.accountId) };
   } catch (e) { return fail(e); }
@@ -168,6 +175,7 @@ resolver.define('shareBurnup', async ({ payload, context }) => {
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can share this burnup.' };
     const next = { ...b, share: normaliseShare(payload.share), embed: payload.embed === true, updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, next);
+    await indexPut(next);
     return { burnup: view(next, context.accountId) };
   } catch (e) { return fail(e); }
 });
@@ -178,7 +186,8 @@ resolver.define('copyBurnup', async ({ payload, context }) => {
     const b = { id: newId(), owner: context.accountId, share: EMPTY_SHARE, name: `Copy of ${src.name}`, config: src.config,
       created: new Date().toISOString(), updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, b);
-    await snapshotQueue.push({ body: { id: b.id } }).catch((e) => console.error(`snapshot ${b.id}: ${e.message}`));
+    await indexPut(b);
+    await queueSnapshot(b.id);
     return { burnup: view(b, context.accountId) };
   } catch (e) { return fail(e); }
 });
@@ -188,62 +197,47 @@ resolver.define('deleteBurnup', async ({ payload, context }) => {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete this burnup.' };
     await kvs.delete(`${PREFIX}${b.id}`);
-    await deleteLedgerKv(b.id);
+    await indexDrop(b);
+    await deleteHistory(kvs, b.id);
     return { ok: true };
   } catch (e) { return fail(e); }
 });
 
-// ---------- chart data ----------
-
-/** Chart for a saved burnup (by id) or for an unsaved configuration (preview in the editor). */
-resolver.define('computeBurnup', async ({ payload, context }) => {
-  try {
-    const saved = payload?.id ? await loadVisible(payload.id, context.accountId) : null;
-    const { config, errors } = normaliseConfig(saved ? saved.config : payload?.config);
-    if (errors.length) return { error: errors.join(' ') };
-    return await compute(config, jira, saved ? await loadLedgerKv(saved.id) : null);
-  } catch (e) { return fail(e); }
-});
+// ---------- dashboard widget ----------
 
 /**
- * Chart for an embedded view (dashboard widget): any viewer, computed with the app's access, only if the owner allowed
- * embedding. Returns the aggregated chart only - no issue keys or summaries.
+ * Widget (any viewer, if the owner allowed it on dashboards): the stored daily totals only - no Jira calls, no issue keys.
+ * Totals older than an hour queue a quick refresh, so a viewed widget is at most about an hour behind.
  */
-resolver.define('computeEmbedded', async ({ payload }) => {
+resolver.define('getEmbedded', async ({ payload }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload?.id}`);
     if (!b) return { error: 'This burnup no longer exists.' };
     if (!canEmbed(b)) return { error: 'The owner of this burnup does not allow it on dashboards.' };
     const { config, errors } = normaliseConfig(b.config);
     if (errors.length) return { error: errors.join(' ') };
-    return { ...(await compute(config, appJira, await loadLedgerKv(b.id))), name: b.name, embedded: true };
+    const hist = await kvs.get(`hist:${b.id}`);
+    const valid = hist && hist.key === historyKey(config);
+    if (!valid || Date.now() - Date.parse(hist.at) > HOUR_MS) await queueSnapshot(b.id, Boolean(valid));
+    return { name: b.name, config: { start: config.start, end: config.end, target: config.target }, hist: valid ? hist : null };
   } catch (e) { return fail(e); }
 });
 
 export const handler = resolver.getDefinitions();
 
-// ---------- daily snapshots (FRG-48) ----------
+// ---------- snapshots (FRG-48) ----------
 
-/** Scheduled trigger (daily): one queue event per saved burnup. */
+/** Scheduled trigger (daily): one queue event per saved burnup (full run). */
 export async function snapshotAll() {
-  const ids = (await allBurnups()).map((b) => b.id);
-  for (const part of chunk(ids, 50)) await snapshotQueue.push(part.map((id) => ({ body: { id } })));
+  const ids = (await burnupList()).map((b) => b.id);
+  for (const part of chunk(ids, 50)) await snapshotQueue.push(part.map((id) => ({ body: { id, quick: false } })));
   console.log(`burnup snapshots queued: ${ids.length}`);
 }
 
-/**
- * Queue consumer: today's issues of one burnup (app access - same as the dashboard widget, stored as keys, values and
- * statuses only) -> ledger. A truncated result is not stored: missing issues would look as if they left the scope.
- */
+/** Queue consumer: one burnup, with the app's access (totals, keys and values only - no summaries). */
 export async function snapshotOne(event) {
   const id = event?.body?.id;
-  const b = id && await kvs.get(`${PREFIX}${id}`);
-  if (!b) return;
-  const { config, errors } = normaliseConfig(b.config);
-  if (errors.length) { console.warn(`snapshot ${id}: invalid config`); return; }
-  const { points, truncated } = await collect(config, appJira, SNAPSHOT_BUDGET_MS);
-  if (truncated) { console.warn(`snapshot ${id}: more than ${MAX_ISSUES} issues or too slow - skipped`); return; }
-  const day = today();
-  await saveLedgerKv(id, updateLedger(await loadLedgerKv(id), day, points));
-  console.log(`snapshot ${id}: ${points.length} issues on ${day}`);
+  if (!id) return;
+  const r = await snapshotJob({ kv: kvs, rq: appJira, id: String(id), quick: event.body.quick === true });
+  console.log(`snapshot ${id}: ${r.status}${r.issues !== undefined ? ` (${r.issues} issues)` : ''}`);
 }

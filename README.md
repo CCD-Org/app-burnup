@@ -22,11 +22,21 @@ Jak liczone (`src/lib/burnup.js`):
 - status zadania w kazdym dniu z historii zmian (`/changelog/bulkfetch`, pole status) - linia = zadania, ktorych status
   w danym dniu nalezy do zestawu; ponowne otwarcie zdejmuje zadanie z Done
 - Scope(t) = zadania utworzone do dnia t; wartosci miary sa biezace - do pierwszej migawki (FRG-48)
-- **Migawki dzienne (FRG-48)**: `scheduledTrigger` raz dziennie -> kolejka `burnup-snapshots` -> konsument (900 s) liczy
-  kazdy zapisany burnup z dostepem aplikacji i zapisuje ledger (`ledger:<id>:meta` + czesci < 180 KB): na zadanie okresy
-  w zakresie, historia wartosci miary, os statusow. Od pierwszej migawki: zadania wyjete z zakresu zostaja w przeszlosci,
-  dodane pozniej licza sie od dnia dodania, zmiana estymacji nie zmienia przeszlosci. Pierwsza migawka od razu po zapisie
-  burnupa; zmiana zakresu / miary = nowa historia; wynik obciety (limit zadan / czasu) nie jest zapisywany; retencja 2 lata
+- **Dzienne sumy (FRG-48, `src/lib/history.js`, `src/lib/job.js`)** - zaprojektowane pod darmowy limit Forge:
+  - strona aplikacji liczy wykres **w przegladarce** (`requestJira` jako uzytkownik - bez kosztu funkcji); resolvery tylko
+    czytaja / zapisuja burnupy; lista z indeksu (`index:*`), nie z odczytu kazdego burnupa
+  - `hist:<id>` (~1 KB, spakowane): sumy linii na dzien (Scope, linie statusow, Done) jako schodki - dni bez zmian nie sa
+    zapisywane; starsze niz 62 dni co tydzien, retencja 2 lata. Dni od pierwszej migawki biora zapisane sumy (zadania wyjete
+    z zakresu zostaja w przeszlosci, zmiana estymacji nie zmienia przeszlosci); wczesniejsze - z historii zadan
+  - `scheduledTrigger` raz dziennie -> kolejka `burnup-snapshots` -> konsument (900 s): biezace zadania **bez changelogu**
+    (tylko dzisiejsze statusy) -> dzisiejsze sumy; `members:<id>` (klucz=wartosc) i `changes:<id>:<miesiac>` (dodane /
+    usuniete / przeszacowane, pod FRG-49) zapisywane tylko przy zmianie. Pierwsza migawka (po zapisie, zmianie zakresu /
+    miary / statusow / linii) raz odtwarza przeszlosc z changelogu. Wynik obciety (limit zadan / czasu) nie jest zapisywany
+  - widget dashboardu rysuje z `hist:<id>` (zero wywolan Jira na wyswietlenie); gdy sumy starsze niz godzina, kolejkuje
+    szybkie odswiezenie: jedno `approximate-count` zmian od ostatniej migawki (w zakresie JQL lub w projektach zakresu) -
+    brak zmian = tylko czas; zmiany = dzisiejsze sumy od nowa
+- **Pojemnosc**: `npm run capacity [-- --budget 1 --only small,medium]` - model zuzycia (kod aplikacji na syntetycznej Jira
+  i liczacym KVS) vs darmowy limit; `test/capacity.test.mjs` pilnuje w CI: small w limicie, medium < $0.10/mies.
 - os: co dzien do 62 dni, co tydzien do roku, dalej co 14 dni; okno maks. 2 lata; limit 5000 zadan / 20 s
 - burnupy w Forge storage (`burnup:<id>`); scopes: `read:jira-work`, `read:jira-user`, `storage:app`
 

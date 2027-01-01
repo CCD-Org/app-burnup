@@ -3,7 +3,36 @@ import {
   Box, Button, Checkbox, DatePicker, DynamicTable, Frame, Heading, Inline, Label, Lozenge, ProgressBar, RadioGroup, SectionMessage, Select,
   Spinner, Stack, Text, TextArea, Textfield, Tooltip, UserPicker, useProductContext, xcss,
 } from '@forge/react';
-import { events, invoke } from '@forge/bridge';
+import { events, invoke, requestJira } from '@forge/bridge';
+import { normaliseConfig } from '../lib/burnup';
+import { BROWSER_BUDGET_MS, compute, jiraClient } from '../lib/jira-data';
+import { chartFromHistory, unpackHist } from '../lib/history';
+
+// FRG-48: the chart is computed here, in the browser, as the viewer (no Forge function compute); the widget draws the
+// stored daily totals (getEmbedded) - Jira is not called per widget view.
+const browserJira = jiraClient(requestJira);
+const todayUtc = () => new Date().toISOString().slice(0, 10);
+
+async function loadChart({ id, config, embedded }) {
+  if (embedded) {
+    const r = await call('getEmbedded', { id });
+    if (r.error) return r;
+    const h = unpackHist(r.hist);
+    if (!h) return { pending: true };
+    return { ...chartFromHistory(h, r.config), measureLabel: h.label, history: { since: h.since, at: h.at }, embedded: true };
+  }
+  let cfg = config;
+  let hist = null;
+  if (id) {
+    const r = await call('getBurnup', { id });
+    if (r.error) return r;
+    cfg = r.burnup.config;
+    hist = unpackHist(r.hist);
+  }
+  const { config: norm, errors } = normaliseConfig(cfg);
+  if (errors.length) return { error: errors.join(' ') };
+  return compute(norm, browserJira, hist, todayUtc(), BROWSER_BUDGET_MS);
+}
 
 // Form sections in the Jira style: a heading and fields, no boxes.
 const CARD = xcss({ paddingBlock: 'space.100' });
@@ -77,7 +106,9 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
   const dep = id || JSON.stringify(config);
   useEffect(() => {
     setData(null);
-    call(embedded ? 'computeEmbedded' : 'computeBurnup', id ? { id } : { config }).then(setData);
+    let live = true;
+    loadChart({ id, config, embedded }).catch((e) => ({ error: String(e?.message || e) })).then((d) => { if (live) setData(d); });
+    return () => { live = false; };
   }, [dep]);
   const ok = data && !data.error && data.summary?.issues > 0;
   const height = plotHeight(fitHeight);
@@ -86,6 +117,7 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
 
   if (!data) return <Spinner label="Loading issues and status history" />;
   if (data.error) return <Errors errors={[data.error]} />;
+  if (data.pending) return <SectionMessage appearance="information" title="Preparing the chart"><Text>The first snapshot of this burnup is being taken. Reload the dashboard in a minute.</Text></SectionMessage>;
   const s = data.summary;
   if (!s.issues) return <SectionMessage appearance="information" title="No issues"><Text>{embedded ? 'The scope has no issues.' : 'The scope has no issues you can see.'}</Text></SectionMessage>;
   const forecast = s.remaining === 0 ? 'Complete' : s.forecast ? niceDate(s.forecast) : 'No progress';
@@ -93,7 +125,8 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
     <Stack space="space.200">
       <Stack space="space.075">
         <Inline space="space.100" alignBlock="center" spread="space-between">
-          <Text>{`${fmt(s.done)} of ${fmt(s.scope)} ${data.measureLabel === 'Issue count' ? 'issues' : data.measureLabel.toLowerCase()} done`}</Text>
+          <Text>{`${fmt(s.done)} of ${fmt(s.scope)} ${data.measureLabel === 'Issue count' ? 'issues' : data.measureLabel.toLowerCase()} done`
+            + (data.embedded && data.history ? ` - as of ${niceDate(data.history.at.slice(0, 10))} ${data.history.at.slice(11, 16)} UTC` : '')}</Text>
           {data.target && s.onTrack !== null && (
             <Lozenge appearance={s.onTrack ? 'success' : 'removed'} isBold>{s.onTrack ? 'On track' : 'Behind target'}</Lozenge>
           )}
@@ -117,8 +150,9 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
           {`${data.measureLabel}. ${s.issues} issues; status lines from each issue's history. `
             // FRG-48: since the first daily snapshot Scope follows real scope changes and estimates keep their history
             + (data.history
-              ? `Daily history since ${data.history.since}: issues that left the scope stay in the past, estimates as they were on each day; before that Scope counts from creation date.`
-              : 'Scope from creation date; estimates are current values (daily history starts after the first save of the burnup).')
+              ? `Daily totals since ${niceDate(data.history.since)}: issues that left the scope stay in the past, estimates as they were on each day; before that reconstructed from the issues' history.`
+              : 'Scope from creation date; estimates are current values (daily totals start after the burnup is saved).')
+            + (data.embedded && data.history ? ` As of ${data.history.at.slice(0, 16).replace('T', ' ')} UTC.` : '')
             + (s.unestimated ? ` ${s.unestimated} without estimate use the default value.` : '')
             + (data.truncated ? ' Not all issues were loaded - narrow the scope.' : '')}
         </Text>
