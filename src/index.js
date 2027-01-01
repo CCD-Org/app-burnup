@@ -358,9 +358,15 @@ define('getEmbedded', async ({ payload, context }) => {
 define('burnupsForIssue', async ({ context }) => {
   try {
     const key = context?.extension?.issue?.key;
-    if (!key) return { burnups: [], hidden: 0 };
-    // ids from the tracked-issues property (one Jira call), then only those burnups from storage
-    const ids = ((await getMirror(appJira, TRACKED_ISSUES)) || {})[key] || [];
+    if (!key) { console.log(`issue panel: no issue key in context (${Object.keys(context?.extension || {}).join(',')})`); return { burnups: [], hidden: 0 }; }
+    // ids from the tracked-issues property (one Jira call), then only those burnups from storage; property missing or
+    // without this issue (e.g. written before the burnup was saved) -> the index
+    const tracked = await getMirror(appJira, TRACKED_ISSUES);
+    let ids = tracked?.[key] || [];
+    if (!ids.length) {
+      ids = (await burnupList()).filter((b) => b.top === key).map((b) => b.id);
+      console.log(`issue panel ${key}: property ${tracked ? `has ${Object.keys(tracked).length} issues, not this one` : 'not readable'}; index: ${ids.length} burnups`);
+    }
     const tracking = (await Promise.all(ids.slice(0, 20).map((id) => kvs.get(`${PREFIX}${id}`))))
       .filter((b) => b && b.config?.scope?.type === 'issue' && b.config.scope.issueKey === key);
     const viewer = await viewerOf(context.accountId, tracking);
