@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import ForgeReconciler, { Select, Spinner, Stack, Text } from '@forge/react';
 import { BurnupChart, Errors, LicenseMessage, call, useLicenseBlock } from './components';
 
-// FRG-61: issue view panel on the issue a burnup tracks (shown only there - display condition on the app property
+// FRG-61: issue glance (button "Burnup" -> panel) on the issue a burnup tracks (shown only there - display condition on the app property
 // 'burnup-issues'). Stored daily totals, like the dashboard widget; only burnups shared with the viewer.
 const App = () => {
   const blocked = useLicenseBlock();

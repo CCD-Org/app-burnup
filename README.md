@@ -43,7 +43,7 @@ Jak liczone (`src/lib/burnup.js`):
   0 poziom story, 1 Epic, 2+ poziomy Premium np. Initiative) i pozwala wybrac liczone poziomy (domyslnie poziom story).
   Zakres pod zadaniem idzie przez pole `parent` do najnizszego liczonego poziomu (bez szukania ponizej); dla JQL poziomy
   filtruja wynik. Burnupy zapisane wczesniej licza wszystkie poziomy, dopoki wlasciciel nie zapisze ich z wyborem poziomow
-- **Panel w widoku zgloszenia (FRG-61)**: `jira:issueContext` na zgloszeniu, ktore sledzi burnup (zadanie glowne
+- **Panel w widoku zgloszenia (FRG-61)**: `jira:issueGlance` (przycisk "Burnup"; wykres laduje sie dopiero po kliknieciu) na zgloszeniu, ktore sledzi burnup (zadanie glowne
   zakresu). Widoczny tylko tam: warunek `jiraExpression` czyta app property `burnup-issues` ({KLUCZ: [id burnupow]}),
   zapisywana razem z indeksem - nic nie jest zapisywane w zgloszeniach, bez nowych scope'ow. Wykres z dziennych sum jak
   widget; tylko burnupy udostepnione widzowi, pozostale policzone ("not shared with you")

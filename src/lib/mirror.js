@@ -54,7 +54,13 @@ export function mirrorIndex(entries) {
 /** rq(method, path, body) as the app. */
 export const putMirror = (rq, key, value) => rq('PUT', `/rest/forge/1/app/properties/${key}`, value);
 export const deleteMirror = (rq, key) => rq('DELETE', `/rest/forge/1/app/properties/${key}`).catch(() => null);
-export const getMirror = (rq, key) => rq('GET', `/rest/forge/1/app/properties/${key}`).then((r) => r?.value ?? null).catch(() => null);
+/** Property value; Jira returns it as a JSON string (seen on TEST, FRG-61) - parsed here, objects pass through. */
+export const propertyValue = (r) => {
+  const v = r?.value;
+  if (typeof v !== 'string') return v ?? null;
+  try { return JSON.parse(v); } catch (e) { return null; }
+};
+export const getMirror = (rq, key) => rq('GET', `/rest/forge/1/app/properties/${key}`).then(propertyValue).catch(() => null);
 
 /**
  * Viewer for the share check from Confluence (no Jira session there): groups and browse permission on the shared projects,
