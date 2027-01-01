@@ -43,6 +43,10 @@ Jak liczone (`src/lib/burnup.js`):
   0 poziom story, 1 Epic, 2+ poziomy Premium np. Initiative) i pozwala wybrac liczone poziomy (domyslnie poziom story).
   Zakres pod zadaniem idzie przez pole `parent` do najnizszego liczonego poziomu (bez szukania ponizej); dla JQL poziomy
   filtruja wynik. Burnupy zapisane wczesniej licza wszystkie poziomy, dopoki wlasciciel nie zapisze ich z wyborem poziomow
+- **Panel w widoku zgloszenia (FRG-61)**: `jira:issueContext` na zgloszeniu, ktore sledzi burnup (zadanie glowne
+  zakresu). Widoczny tylko tam: warunek `jiraExpression` czyta app property `burnup-issues` ({KLUCZ: [id burnupow]}),
+  zapisywana razem z indeksem - nic nie jest zapisywane w zgloszeniach, bez nowych scope'ow. Wykres z dziennych sum jak
+  widget; tylko burnupy udostepnione widzowi, pozostale policzone ("not shared with you")
 - **Makro Confluence (FRG-56)**: ta sama aplikacja z Confluence jako opcjonalnym produktem (`app.compatibility`).
   Forge storage jest osobny dla Jira i Confluence, wiec strona Jira trzyma kopie tego, co pokazuje makro, w Jira app
   properties (`/rest/forge/1/app/properties`, tylko asApp): nazwa, wlasciciel, udostepnienie, okres, dzienne sumy,
