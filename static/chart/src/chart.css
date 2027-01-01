@@ -46,6 +46,7 @@ body {
 .c-done { color: var(--ds-chart-blue-bold, #1D7AFC); }
 .c-ideal { color: var(--ds-chart-neutral, #8590A2); }
 .c-forecast { color: var(--ds-chart-blue-bolder, #0C66E4); }
+.c-baseline { color: var(--ds-chart-orange-bold, #E56910); }
 .c-x1 { color: var(--ds-chart-purple-bold, #8270DB); }
 .c-x2 { color: var(--ds-chart-teal-bold, #2898BD); }
 .c-x3 { color: var(--ds-chart-magenta-bold, #CD519D); }

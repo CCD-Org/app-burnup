@@ -88,7 +88,7 @@ const App = () => {
             )}
           />
           {error && <Errors errors={[error]} />}
-          <BurnupChart id={b.id} />
+          <BurnupChart id={b.id} editable={b.editable} />
           <ScopeLog id={b.id} />
         </Stack>
       </Box>

@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Box, Button, Checkbox, DatePicker, DynamicTable, Frame, Heading, Inline, Label, Lozenge, ProgressBar, RadioGroup, SectionMessage, Select,
+  Box, Button, Checkbox, DatePicker, DynamicTable, Frame, Heading, Inline, Label, Lozenge, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle,
+  ModalTransition, ProgressBar, RadioGroup, SectionMessage, Select,
   Spinner, Stack, Text, TextArea, Textfield, Tooltip, UserPicker, useProductContext, xcss,
 } from '@forge/react';
 import { events, invoke, requestJira } from '@forge/bridge';
 import { normaliseConfig } from '../lib/burnup';
 import { BROWSER_BUDGET_MS, compute, jiraClient } from '../lib/jira-data';
 import { chartFromHistory, unpackHist } from '../lib/history';
+import { withBaseline } from '../lib/plan';
 
 // FRG-48: the chart is computed here, in the browser, as the viewer (no Forge function compute); the widget draws the
 // stored daily totals (getEmbedded) - Jira is not called per widget view.
@@ -19,19 +21,22 @@ async function loadChart({ id, config, embedded }) {
     if (r.error) return r;
     const h = unpackHist(r.hist);
     if (!h) return { pending: true };
-    return { ...chartFromHistory(h, r.config), measureLabel: h.label, history: { since: h.since, at: h.at }, embedded: true };
+    return { ...chartFromHistory(h, r.config), measureLabel: h.label, history: { since: h.since, at: h.at }, embedded: true,
+      baselines: r.baseline ? [r.baseline] : [] };
   }
   let cfg = config;
   let hist = null;
+  let saved = null;
   if (id) {
     const r = await call('getBurnup', { id });
     if (r.error) return r;
-    cfg = r.burnup.config;
+    saved = r.burnup;
+    cfg = saved.config;
     hist = unpackHist(r.hist);
   }
   const { config: norm, errors } = normaliseConfig(cfg);
   if (errors.length) return { error: errors.join(' ') };
-  return compute(norm, browserJira, hist, todayUtc(), BROWSER_BUDGET_MS);
+  return { ...(await compute(norm, browserJira, hist, todayUtc(), BROWSER_BUDGET_MS)), baselines: saved?.baselines || [] };
 }
 
 // Form sections in the Jira style: a heading and fields, no boxes.
@@ -100,9 +105,80 @@ const plotHeight = (fitHeight) => (fitHeight
   : undefined);
 
 /** Chart of a saved burnup (id) or of an unsaved configuration (config). */
-export const BurnupChart = ({ id, config, compact = false, embedded = false, fitHeight }) => {
-  const [data, setData] = useState(null);
+// ---------- baselines (FRG-50) ----------
+
+const NONE = '__none__';
+
+const BaselineBar = ({ id, data, editable, selected, onSelect, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const list = data.baselines || [];
+  const options = [{ value: NONE, label: 'No baseline' }, ...[...list].reverse().map((b) => ({ value: b.id, label: `${b.name} (${niceDate(b.day)})` }))];
+  const s = data.summary;
+  const save = async () => {
+    setBusy(true);
+    const r = await call('addBaseline', { id, baseline: { name, day: data.today, scope: s.scope, done: s.done, target: data.target, forecast: s.forecast } });
+    setBusy(false);
+    if (r.error) { setError(r.error); return; }
+    setOpen(false); setName(''); setError(null);
+    onChange(r.baselines, r.added);
+  };
+  const remove = async () => {
+    const r = await call('deleteBaseline', { id, baselineId: selected });
+    if (r.error) { setError(r.error); return; }
+    onChange(r.baselines, null);
+  };
+  if (!list.length && !editable) return null;
+  return (
+    <Stack space="space.100">
+      <Inline space="space.100" alignBlock="center" shouldWrap>
+        {list.length > 0 && (
+          <Box xcss={WIDE}>
+            <Select inputId="baseline-pick" spacing="compact" options={options} value={options.find((o) => o.value === (selected || NONE))}
+              onChange={(o) => onSelect(o.value === NONE ? NONE : o.value)} />
+          </Box>
+        )}
+        {editable && <Button spacing="compact" onClick={() => setOpen(true)}>Set baseline</Button>}
+        {editable && selected && selected !== NONE && <Button spacing="compact" appearance="subtle" onClick={remove}>Delete baseline</Button>}
+      </Inline>
+      {error && <Errors errors={[error]} />}
+      <ModalTransition>
+        {open && (
+          <Modal onClose={() => setOpen(false)}>
+            <ModalHeader><ModalTitle>Set baseline</ModalTitle></ModalHeader>
+            <ModalBody>
+              <Stack space="space.150">
+                <Text>{`Freezes today's plan: scope ${fmt(s.scope)}, done ${fmt(s.done)}${data.target ? `, target ${niceDate(data.target)}` : ''}${s.forecast ? `, predicted ${niceDate(s.forecast)}` : ''}. The chart then shows how scope and the predicted date moved against it.`}</Text>
+                <Label labelFor="baseline-name">Name</Label>
+                <Textfield id="baseline-name" value={name} placeholder={`Baseline ${niceDate(data.today)}`} onChange={(e) => setName(e.target.value)} />
+                <Text size="small" color="color.text.subtle">{`Up to 5 baselines; the oldest is dropped when you add a sixth.`}</Text>
+              </Stack>
+            </ModalBody>
+            <ModalFooter>
+              <Button appearance="subtle" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button appearance="primary" isDisabled={busy} onClick={save}>Save baseline</Button>
+            </ModalFooter>
+          </Modal>
+        )}
+      </ModalTransition>
+    </Stack>
+  );
+};
+
+const slipText = (d) => (d === null || d === undefined ? '-' : d === 0 ? 'On plan' : d > 0 ? `${d} days late` : `${-d} days early`);
+
+export const BurnupChart = ({ id, config, compact = false, embedded = false, fitHeight, editable = false }) => {
+  const [raw, setData] = useState(null);
   const [table, setTable] = useState(false);
+  const [baselineId, setBaselineId] = useState(null);   // null = newest, NONE = hidden
+  const pickBaseline = (d) => {
+    const list = d?.baselines || [];
+    if (baselineId === NONE) return null;
+    return list.find((b) => b.id === baselineId) || list[list.length - 1] || null;
+  };
+  const data = useMemo(() => (raw && !raw.error && raw.series ? withBaseline(raw, pickBaseline(raw)) : raw), [raw, baselineId]);
   const dep = id || JSON.stringify(config);
   useEffect(() => {
     setData(null);
@@ -142,7 +218,13 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
           <Figure label="Velocity / week" value={fmt(s.velocityPerWeek)} hint="Done line, average of the last 4 weeks" />
           <Figure label="Predicted" value={forecast} hint="At the current velocity" />
           {data.target && <Figure label="Target" value={niceDate(data.target)} />}
+          {s.baseline && <Figure label="Scope vs baseline" value={`${s.baseline.scopeChange >= 0 ? '+' : ''}${fmt(s.baseline.scopeChange)}${s.baseline.scopePercent !== null ? ` (${s.baseline.scopePercent >= 0 ? '+' : ''}${s.baseline.scopePercent}%)` : ''}`} hint={`Against ${s.baseline.name} of ${niceDate(s.baseline.day)}`} />}
+          {s.baseline && s.baseline.end && <Figure label="Vs baseline plan" value={slipText(s.baseline.slipDays)} hint={`Predicted date against ${niceDate(s.baseline.end)} planned in ${s.baseline.name}`} />}
         </Inline>
+      )}
+      {!compact && id && !embedded && (
+        <BaselineBar id={id} data={data} editable={editable} selected={pickBaseline(raw)?.id || NONE}
+          onSelect={setBaselineId} onChange={(baselines, added) => { setData({ ...raw, baselines }); setBaselineId(added); }} />
       )}
       {table ? <DataTable data={data} /> : <Frame resource="chart" />}
       {!fitHeight && <Inline space="space.100" alignBlock="center" spread="space-between">
