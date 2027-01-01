@@ -203,7 +203,7 @@ export function monthly(sc, m, list) {
   const refreshes = Math.min(sc.refreshHours, sc.widgetViews);
   const perBurnupDay = (k) => m.daily[k] + refreshes * (sc.changedShare * m.quickChanged[k] + (1 - sc.changedShare) * m.quickSame[k])
     + sc.widgetViews * m.widget[k] + sc.appViews * m.app[k] + (sc.macroViews || 0) * m.macro[k]
-    // FRG-61 issue glance: clicks on "Burnup" (opening an issue costs nothing) - burnupsForIssue + the chart as in the widget
+    // FRG-61 issue panel: clicks on "Show burnup" (opening an issue costs nothing) - burnupsForIssue + the chart as in the widget
     + (sc.issueViews || 0) * (m.panel[k] + m.widget[k]);
   const trigger = { gbs: MEMORY_GB * (OVERHEAD_S + 0.05 * Math.ceil(sc.burnups / 50)), readBytes: list.readBytes, readRounded: list.readRounded, writeBytes: 0, writeRounded: 0 };
   const out = {};

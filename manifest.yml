@@ -25,9 +25,9 @@ modules:
       edit:
         resource: widget-edit
         render: native
-  jira:issueGlance:
-    # FRG-61: "Burnup" button in the issue details, only on issues a burnup tracks (app property 'burnup-issues');
-    # the chart loads only when the button is clicked (issue glance panel) - opening an issue costs no app calls
+  jira:issueContext:
+    # FRG-61: panel under Apps in the issue view, only on issues a burnup tracks (app property 'burnup-issues').
+    # issueGlance is deprecated (replaced by issueContext) and did not show - the panel loads nothing until "Show burnup"
     - key: burnup-issue
       title: Burnup
       label: Burnup

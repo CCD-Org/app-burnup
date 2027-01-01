@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Select, Spinner, Stack, Text } from '@forge/react';
+import ForgeReconciler, { Box, Button, Select, Spinner, Stack, Text } from '@forge/react';
 import { BurnupChart, Errors, LicenseMessage, call, useLicenseBlock } from './components';
 
-// FRG-61: issue glance (button "Burnup" -> panel) on the issue a burnup tracks (shown only there - display condition on the app property
+// FRG-61: issue view panel (Apps > Burnup, loads only after "Show burnup") on the issue a burnup tracks (shown only there - display condition on the app property
 // 'burnup-issues'). Stored daily totals, like the dashboard widget; only burnups shared with the viewer.
 const App = () => {
   const blocked = useLicenseBlock();
   const [data, setData] = useState(null);
   const [id, setId] = useState(null);
-  useEffect(() => { call('burnupsForIssue').then((d) => { setData(d); setId(d?.burnups?.[0]?.id || null); }); }, []);
+  const [open, setOpen] = useState(false);   // nothing is called until the user asks for the chart
+  useEffect(() => { if (open) call('burnupsForIssue').then((d) => { setData(d); setId(d?.burnups?.[0]?.id || null); }); }, [open]);
   if (blocked) return <LicenseMessage />;
+  if (!open) return <Box><Button onClick={() => setOpen(true)}>Show burnup</Button></Box>;
   if (!data) return <Spinner label="Loading burnup" />;
   if (data.error) return <Errors errors={[data.error]} />;
   const options = data.burnups.map((b) => ({ value: b.id, label: b.name }));
