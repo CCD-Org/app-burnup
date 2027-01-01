@@ -70,10 +70,6 @@ function render() {
     btn.type = 'button';
     btn.disabled = exportState.busy;
     btn.addEventListener('click', requestExport);
-    if (exportState.url) {
-      const a = html('a', 'export-link', legend, 'Download file');
-      a.href = exportState.url; a.download = exportState.file;
-    }
     if (exportState.error) html('span', 'export-error', legend, exportState.error);
   }
 
@@ -195,7 +191,14 @@ function render() {
 
 // ---------- Excel export (FRG-55): button here -> host sends issues, summaries, scope changes -> file ----------
 const exportState = { busy: false, url: null, file: null, error: null };
+function download() {
+  const a = document.createElement('a');
+  a.href = exportState.url; a.download = exportState.file;
+  document.body.appendChild(a); a.click(); a.remove();
+}
 function requestExport() {
+  // file already built for this chart: save it right away (a direct click - also when the first automatic save was blocked)
+  if (exportState.url && exportState.for === current) { download(); return; }
   exportState.busy = true; exportState.error = null;
   render();
   events.emit('burnup-chart:export-request', { localId });
@@ -208,9 +211,8 @@ function onExportData(msg) {
   if (exportState.url) URL.revokeObjectURL(exportState.url);
   exportState.url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   exportState.file = fileName(msg.name, current.today);
-  const a = document.createElement('a');
-  a.href = exportState.url; a.download = exportState.file;
-  document.body.appendChild(a); a.click(); a.remove();   // if the browser blocks it, the "Download file" link stays
+  exportState.for = current;
+  download();   // after the host's reply; if the browser blocks it, the next click on the button saves the same file
   render();
 }
 

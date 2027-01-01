@@ -3,7 +3,7 @@ import api, { assumeTrustedRoute, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { Queue } from '@forge/events';
 import {
-  EMPTY_SHARE, canEdit, canEmbed, canView, chunk, defaultDoneStatuses, normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary,
+  EMPTY_SHARE, canEdit, canView, chunk, defaultDoneStatuses, normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary,
   statusOptions,
 } from './lib/burnup';
 import { CHANGE_MONTHS, HOUR_MS, changeRows, historyKey, monthsBack } from './lib/history';
@@ -33,7 +33,7 @@ const define = (name, fn) => resolver.define(name, async (req) => {
 });
 
 // Jira calls as the viewer: in the app a burnup only counts issues the viewer may see, also when it is shared.
-// Embedded views (dashboard widget) use appJira instead: the owner allowed the chart there for anyone who sees it.
+// The daily job uses appJira (stored totals); the dashboard widget shows those totals to people the burnup is shared with.
 const requester = (asApp) => async (method, path, body) => {
   // plain string paths come from lib/jira-data.js, built only from validated values (issue key regex, constants)
   const res = await (asApp ? api.asApp() : api.asUser()).requestJira(typeof path === 'string' ? assumeTrustedRoute(path) : path, {
@@ -92,7 +92,8 @@ async function loadVisible(id, accountId) {
 
 const view = (b, accountId) => ({
   id: b.id, name: b.name, owner: b.owner, updated: b.updated, config: b.config, share: b.share || EMPTY_SHARE,
-  embed: canEmbed(b), scope: b.config ? scopeSummary(b.config.scope) : b.scope,   // list entries come from the index (no config) sharedWith: `${shareSummary(b.share)}${canEmbed(b) ? ' + dashboards' : ''}`,
+  scope: b.config ? scopeSummary(b.config.scope) : b.scope,   // list entries come from the index (no config)
+  sharedWith: shareSummary(b.share),
   editable: canEdit(b, accountId),
   baselines: b.baselines || [],
   notes: b.notes || [],
@@ -191,7 +192,8 @@ define('shareBurnup', async ({ payload, context }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can share this burnup.' };
-    const next = { ...b, share: normaliseShare(payload.share), embed: payload.embed === true, updated: new Date().toISOString() };
+    const { embed, ...rest } = b;   // FRG-58: the former "Allow on dashboards" flag - sharing alone decides now
+    const next = { ...rest, share: normaliseShare(payload.share), updated: new Date().toISOString() };
     await kvs.set(`${PREFIX}${b.id}`, next);
     await indexPut(next);
     return { burnup: view(next, context.accountId) };
@@ -289,14 +291,13 @@ define('getChanges', async ({ payload, context }) => {
 // ---------- dashboard widget ----------
 
 /**
- * Widget (any viewer, if the owner allowed it on dashboards): the stored daily totals only - no Jira calls, no issue keys.
- * Totals older than an hour queue a quick refresh, so a viewed widget is at most about an hour behind.
+ * Widget: the stored daily totals (aggregates, no issue keys) - only for people the burnup is shared with (FRG-58: the
+ * share settings are the one guardrail, in the app and on every dashboard). Totals older than an hour queue a quick
+ * refresh, so a viewed widget is at most about an hour behind.
  */
-define('getEmbedded', async ({ payload }) => {
+define('getEmbedded', async ({ payload, context }) => {
   try {
-    const b = await kvs.get(`${PREFIX}${payload?.id}`);
-    if (!b) return { error: 'This burnup no longer exists.' };
-    if (!canEmbed(b)) return { error: 'The owner of this burnup does not allow it on dashboards.' };
+    const b = await loadVisible(payload?.id, context.accountId);
     const { config, errors } = normaliseConfig(b.config);
     if (errors.length) return { error: errors.join(' ') };
     const hist = await kvs.get(`hist:${b.id}`);

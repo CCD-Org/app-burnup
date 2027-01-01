@@ -35,7 +35,7 @@ export async function saveIndex(kv, entries) {
 }
 
 /** Index entry = what the list and sharing checks need (the full burnup is read when it is opened). */
-export const indexEntry = (b) => ({ id: b.id, name: b.name, owner: b.owner, scope: scopeSummary(b.config.scope), share: b.share, embed: b.embed === true, updated: b.updated });
+export const indexEntry = (b) => ({ id: b.id, name: b.name, owner: b.owner, scope: scopeSummary(b.config.scope), share: b.share, updated: b.updated });
 
 /** Put (or with remove: drop) one burnup in the index. rebuild() -> all burnups, used when the index does not exist yet. */
 export async function updateIndex(kv, b, rebuild, remove = false) {

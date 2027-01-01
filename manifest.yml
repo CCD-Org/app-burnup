@@ -1,5 +1,5 @@
 # Burnup chart - uniwersalny wykres burnup (Story FRG-8).
-# Apps > Burnups: zapisane burnupy uzytkownika, udostepniane jak filtry (Forge storage); widget nowych dashboardow Jira (dashboards:widget, FRG-11) pokazuje wybrany burnup.
+# Apps > Burnups: zapisane burnupy uzytkownika, udostepniane jak filtry (Forge storage); widget nowych dashboardow Jira (dashboards:widget, FRG-11) pokazuje wybrany burnup osobom, ktorym jest udostepniony (FRG-58).
 # FRG-48: dzienne sumy (scheduledTrigger -> kolejka -> konsument; widget odswieza co najwyzej co godzine), hist:<id> w Forge storage.
 # Wykres: statyczna aplikacja w <Frame> (static/chart, budowana przez npm run build).
 # Wdrazana przez platforme CI/CD (forge deploy): test -> development, uat -> staging, prod -> production.
