@@ -51,6 +51,18 @@ export const niceDate = (d) => (d ? `${Number(d.slice(8, 10))} ${MONTHS[Number(d
 
 export const call = (name, payload) => invoke(name, payload).catch((e) => ({ error: String(e?.message || e) }));
 
+/** FRG-57: paid app - a lapsed license (license.active === false; no license object in development / free) blocks the app. */
+export const useLicenseBlock = () => {
+  const context = useProductContext();
+  return context?.license?.active === false;
+};
+
+export const LicenseMessage = () => (
+  <SectionMessage appearance="warning" title="Burnup license not active">
+    <Text>The license for the Burnup app on this site has expired or was cancelled. A Jira admin can renew it in Apps &gt; Manage apps. Saved burnups are kept.</Text>
+  </SectionMessage>
+);
+
 export const Errors = ({ title = 'Burnup', errors }) => (errors && errors.length
   ? <SectionMessage appearance="error" title={title}>{errors.map((e) => <Text key={e}>{e}</Text>)}</SectionMessage>
   : null);

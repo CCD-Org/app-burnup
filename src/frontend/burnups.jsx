@@ -3,7 +3,7 @@ import ForgeReconciler, {
   Box, Button, ButtonGroup, DynamicTable, EmptyState, Heading, Inline, Lozenge, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, Textfield,
   User, xcss,
 } from '@forge/react';
-import { BurnupChart, BurnupEditor, Errors, ShareEditor, call, emptyBurnup, niceDate } from './components';
+import { BurnupChart, BurnupEditor, Errors, LicenseMessage, ShareEditor, call, emptyBurnup, niceDate, useLicenseBlock } from './components';
 import { ScopeLog } from './scope-log';
 
 // Apps > Burnups: the user's own burnups and burnups shared with them, laid out like Jira's Filters directory.
@@ -22,6 +22,11 @@ const PageHeader = ({ title, description, actions, onBack }) => (
 );
 
 const App = () => {
+  const blocked = useLicenseBlock();
+  return blocked ? <Box xcss={PAGE}><LicenseMessage /></Box> : <Burnups />;
+};
+
+const Burnups = () => {
   const [lists, setLists] = useState(null);
   const [screen, setScreen] = useState({ name: 'list' });
   const [error, setError] = useState(null);

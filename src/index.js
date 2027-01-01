@@ -19,6 +19,19 @@ const queueSnapshot = (id, quick = false) => snapshotQueue.push({ body: { id, qu
 
 const resolver = new Resolver();
 
+// ---------- licensing (FRG-57) ----------
+// Paid on the Marketplace: context.license.active === false -> refuse; no license object (development, free) -> allowed.
+// The state is kept in storage (key 'license', only while inactive) so the daily job can skip the site too.
+export const LICENSE_ERROR = 'The Burnup app license for this site is not active. A Jira admin can renew it in Manage apps.';
+const licensed = (context) => !context?.license || context.license.active !== false;
+const define = (name, fn) => resolver.define(name, async (req) => {
+  if (!licensed(req.context)) {
+    await kvs.set('license', { active: false, at: new Date().toISOString() }).catch(() => {});
+    return { error: LICENSE_ERROR, license: false };
+  }
+  return fn(req);
+});
+
 // Jira calls as the viewer: in the app a burnup only counts issues the viewer may see, also when it is shared.
 // Embedded views (dashboard widget) use appJira instead: the owner allowed the chart there for anyone who sees it.
 const requester = (asApp) => async (method, path, body) => {
@@ -100,7 +113,7 @@ const indexDrop = (b) => updateIndex(kvs, b, allBurnups, true);
 
 // ---------- metadata for the editor ----------
 
-resolver.define('getMeta', async () => {
+define('getMeta', async () => {
   try {
     const [statuses, fields] = await Promise.all([jira('GET', route`/rest/api/3/status`), jira('GET', route`/rest/api/3/field`)]);
     const storyPoints = fields.filter((f) => ['Story point estimate', 'Story Points'].includes(f.name)).map((f) => f.name);
@@ -108,14 +121,14 @@ resolver.define('getMeta', async () => {
   } catch (e) { return fail(e); }
 });
 
-resolver.define('searchGroups', async ({ payload }) => {
+define('searchGroups', async ({ payload }) => {
   try {
     const r = await jira('GET', route`/rest/api/3/groups/picker?query=${payload?.query || ''}&maxResults=50`);
     return { groups: (r.groups || []).map((g) => ({ id: g.groupId, name: g.name })) };
   } catch (e) { return fail(e); }
 });
 
-resolver.define('searchProjects', async ({ payload }) => {
+define('searchProjects', async ({ payload }) => {
   try {
     const r = await jira('GET', route`/rest/api/3/project/search?query=${payload?.query || ''}&maxResults=50`);
     return { projects: (r.values || []).map((p) => ({ id: String(p.id), key: p.key, name: p.name })) };
@@ -124,8 +137,10 @@ resolver.define('searchProjects', async ({ payload }) => {
 
 // ---------- burnups ----------
 
-resolver.define('listBurnups', async ({ context }) => {
+define('listBurnups', async ({ context }) => {
   try {
+    // licensed again after a lapse: the daily job may run again (one tiny read per page open)
+    if (context?.license && (await kvs.get('license'))) await kvs.delete('license');
     const all = await burnupList();
     const viewer = await viewerOf(context.accountId, all);
     const visible = all.filter((b) => canView(b, viewer)).sort((a, b) => a.name.localeCompare(b.name));
@@ -137,7 +152,7 @@ resolver.define('listBurnups', async ({ context }) => {
 });
 
 /** Burnup + its daily totals; the browser computes the live chart (lib/jira-data.js compute) and merges the totals. */
-resolver.define('getBurnup', async ({ payload, context }) => {
+define('getBurnup', async ({ payload, context }) => {
   try {
     const b = await loadVisible(payload.id, context.accountId);
     const hist = await kvs.get(`hist:${b.id}`);
@@ -145,7 +160,7 @@ resolver.define('getBurnup', async ({ payload, context }) => {
   } catch (e) { return fail(e); }
 });
 
-resolver.define('saveBurnup', async ({ payload, context }) => {
+define('saveBurnup', async ({ payload, context }) => {
   try {
     const name = String(payload?.name || '').trim();
     const { config, errors } = normaliseConfig(payload?.config);
@@ -172,7 +187,7 @@ resolver.define('saveBurnup', async ({ payload, context }) => {
   } catch (e) { return fail(e); }
 });
 
-resolver.define('shareBurnup', async ({ payload, context }) => {
+define('shareBurnup', async ({ payload, context }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can share this burnup.' };
@@ -183,7 +198,7 @@ resolver.define('shareBurnup', async ({ payload, context }) => {
   } catch (e) { return fail(e); }
 });
 
-resolver.define('copyBurnup', async ({ payload, context }) => {
+define('copyBurnup', async ({ payload, context }) => {
   try {
     const src = await loadVisible(payload.id, context.accountId);
     const b = { id: newId(), owner: context.accountId, share: EMPTY_SHARE, name: `Copy of ${src.name}`, config: src.config,
@@ -195,7 +210,7 @@ resolver.define('copyBurnup', async ({ payload, context }) => {
   } catch (e) { return fail(e); }
 });
 
-resolver.define('deleteBurnup', async ({ payload, context }) => {
+define('deleteBurnup', async ({ payload, context }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete this burnup.' };
@@ -209,7 +224,7 @@ resolver.define('deleteBurnup', async ({ payload, context }) => {
 // ---------- baselines (FRG-50) ----------
 
 /** Owner freezes the plan: values come from the chart the owner sees (computed in the browser). */
-resolver.define('addBaseline', async ({ payload, context }) => {
+define('addBaseline', async ({ payload, context }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can set a baseline.' };
@@ -220,7 +235,7 @@ resolver.define('addBaseline', async ({ payload, context }) => {
   } catch (e) { return fail(e); }
 });
 
-resolver.define('deleteBaseline', async ({ payload, context }) => {
+define('deleteBaseline', async ({ payload, context }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete a baseline.' };
@@ -232,7 +247,7 @@ resolver.define('deleteBaseline', async ({ payload, context }) => {
 
 // ---------- notes (FRG-51) ----------
 
-resolver.define('addNote', async ({ payload, context }) => {
+define('addNote', async ({ payload, context }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can add notes.' };
@@ -244,7 +259,7 @@ resolver.define('addNote', async ({ payload, context }) => {
   } catch (e) { return fail(e); }
 });
 
-resolver.define('deleteNote', async ({ payload, context }) => {
+define('deleteNote', async ({ payload, context }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload.id}`);
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete notes.' };
@@ -260,7 +275,7 @@ resolver.define('deleteNote', async ({ payload, context }) => {
  * Day-by-day scope changes of a saved burnup (recorded by the daily job): issue keys only - the browser loads summaries
  * as the viewer, so keys of issues the viewer cannot see are not shown with any detail.
  */
-resolver.define('getChanges', async ({ payload, context }) => {
+define('getChanges', async ({ payload, context }) => {
   try {
     const b = await loadVisible(payload.id, context.accountId);
     const n = Math.min(Math.max(Number(payload.months) || 3, 1), CHANGE_MONTHS);
@@ -277,7 +292,7 @@ resolver.define('getChanges', async ({ payload, context }) => {
  * Widget (any viewer, if the owner allowed it on dashboards): the stored daily totals only - no Jira calls, no issue keys.
  * Totals older than an hour queue a quick refresh, so a viewed widget is at most about an hour behind.
  */
-resolver.define('getEmbedded', async ({ payload }) => {
+define('getEmbedded', async ({ payload }) => {
   try {
     const b = await kvs.get(`${PREFIX}${payload?.id}`);
     if (!b) return { error: 'This burnup no longer exists.' };
@@ -299,6 +314,7 @@ export const handler = resolver.getDefinitions();
 
 /** Scheduled trigger (daily): one queue event per saved burnup (full run). */
 export async function snapshotAll() {
+  if ((await kvs.get('license'))?.active === false) { console.log('burnup snapshots skipped: license not active'); return; }
   const ids = (await burnupList()).map((b) => b.id);
   for (const part of chunk(ids, 50)) await snapshotQueue.push(part.map((id) => ({ body: { id, quick: false } })));
   console.log(`burnup snapshots queued: ${ids.length}`);

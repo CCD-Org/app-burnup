@@ -37,6 +37,14 @@ Jak liczone (`src/lib/burnup.js`):
     brak zmian = tylko czas; zmiany = dzisiejsze sumy od nowa
 - **Pojemnosc**: `npm run capacity [-- --budget 1 --only small,medium]` - model zuzycia (kod aplikacji na syntetycznej Jira
   i liczacym KVS) vs darmowy limit; `test/capacity.test.mjs` pilnuje w CI: small w limicie, medium < $0.10/mies.
+- **MVP pod Marketplace (FRG-49..57)**:
+  - dziennik zmian zakresu (FRG-49): `changes:<id>:<miesiac>` z dziennego joba; klucze z serwera, podsumowania w przegladarce
+    jako uzytkownik (`/issue/bulkfetch`) - zmian zadan niewidocznych dla niego nie wypisujemy
+  - baselines (FRG-50, do 5) i notatki (FRG-51, do 50) w samym burnupie (`src/lib/plan.js`) - zmienia tylko wlasciciel
+  - Monte Carlo (FRG-52, `src/lib/forecast.js`): 2000 symulacji z 12 tygodni przepustowosci, deterministyczne; 50/85/95%
+  - eksport Excel (FRG-55): przycisk w ramce wykresu, arkusze w `static/chart/src/sheets.js`, zapis bez bibliotek (`xlsx.js`)
+  - licencja (FRG-57): `app.licensing.enabled`; `license.active === false` -> resolvery i widget odmawiaja, dzienny job
+    pomija strone; brak obiektu licencji (development, free) = pelny dostep. Szkic listingu: `docs/marketplace-listing.md`
 - os: co dzien do 62 dni, co tydzien do roku, dalej co 14 dni; okno maks. 2 lata; limit 5000 zadan / 20 s
 - burnupy w Forge storage (`burnup:<id>`); scopes: `read:jira-work`, `read:jira-user`, `storage:app`
 
