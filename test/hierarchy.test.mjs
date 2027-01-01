@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hierarchyLevels, levelOf, normaliseConfig, normaliseLevels, scopeSummary } from '../src/lib/burnup.js';
+import { advancedChanges, hierarchyLevels, levelOf, normaliseConfig, normaliseLevels, scopeSummary } from '../src/lib/burnup.js';
 import { collect } from '../src/lib/jira-data.js';
 
 // Premium-like tree: INIT-1 (level 2) -> 2 Epics (1) -> 3 Stories each (0) -> 1 Sub-task each (-1)
@@ -84,4 +84,13 @@ test('levels: epics only; story level + sub-tasks; legacy counts every level', a
 test('JQL scope: level choice filters the results', async () => {
   const { points } = await collect(cfg({ type: 'jql', jql: 'project in (INIT, EP, ST)', levels: [1] }), fakeJira(tree()).rq);
   assert.deepEqual(points.map((p) => p.key), ['EP-1', 'EP-2']);
+});
+
+test('simple editor: defaults hide nothing; every advanced change is listed', () => {
+  const base = cfg({ type: 'issue', issueKey: 'A-1', levels: [0] });
+  assert.deepEqual(advancedChanges(base, ['5']), []);
+  const custom = normaliseConfig({ scope: { type: 'jql', jql: 'project = A', filterJql: 'x = 1', levels: [1, 0] }, measure: { type: 'field', fieldId: 'customfield_1' },
+    doneStatuses: ['5', '6'], lines: [{ name: 'Review', statuses: ['3'] }], start: '2027-01-01' }).config;
+  assert.deepEqual(advancedChanges(custom, ['5']), ['JQL scope', 'filter', 'levels', 'Done statuses', 'status lines', 'measure', 'period']);
+  assert.deepEqual(advancedChanges(cfg({ type: 'issue', issueKey: 'A-1' }), ['5']), ['levels']);   // pre-FRG-59 burnup: all levels
 });

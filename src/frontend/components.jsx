@@ -5,7 +5,7 @@ import {
   Spinner, Stack, Text, TextArea, Textfield, Tooltip, UserPicker, useProductContext, xcss,
 } from '@forge/react';
 import { events, invoke, requestJira } from '@forge/bridge';
-import { normaliseConfig } from '../lib/burnup';
+import { advancedChanges, levelsLabel, normaliseConfig } from '../lib/burnup';
 import { BROWSER_BUDGET_MS, compute, jiraClient } from '../lib/jira-data';
 import { chartFromHistory, unpackHist } from '../lib/history';
 import { withBaseline } from '../lib/plan';
@@ -263,6 +263,7 @@ const slipText = (d) => (d === null || d === undefined ? '-' : d === 0 ? 'On pla
 export const BurnupChart = ({ id, config, compact = false, embedded = false, fitHeight, editable = false }) => {
   const [raw, setData] = useState(null);
   const [table, setTable] = useState(false);
+  const [details, setDetails] = useState(false);   // FRG-60: key figures first, the rest on request
   const [baselineId, setBaselineId] = useState(null);   // null = newest, NONE = hidden
   const pickBaseline = (d) => {
     const list = d?.baselines || [];
@@ -308,20 +309,30 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
         <ProgressBar value={s.scope ? s.done / s.scope : 0} appearance={s.remaining === 0 ? 'success' : 'default'} ariaLabel="Done of scope" />
       </Stack>
       {!compact && (
-        <Inline space="space.300" shouldWrap>
-          <Figure label="Done" value={`${s.percent}%`} />
-          <Figure label="Remaining" value={fmt(s.remaining)} />
-          {s.extra.map((l) => <Figure key={l.name} label={l.name} value={fmt(l.value)} />)}
-          <Figure label="Scope change" value={`${s.scopeChange >= 0 ? '+' : ''}${fmt(s.scopeChange)}`} hint={`Since ${niceDate(data.start)}`} />
-          <Figure label="Velocity / week" value={fmt(s.velocityPerWeek)} hint="Done line, average of the last 4 weeks" />
-          <Figure label="Predicted" value={forecast} hint="At the current velocity (average of the last 4 weeks)" />
-          {s.monteCarlo && <Figure label="85% likely by" value={niceDate(s.monteCarlo.p85)}
-            hint={`Monte Carlo: ${s.monteCarlo.runs} simulations from the last ${s.monteCarlo.weeks} weeks of throughput. 50%: ${niceDate(s.monteCarlo.p50)}, 95%: ${s.monteCarlo.p95 ? niceDate(s.monteCarlo.p95) : 'over 5 years'}.`} />}
-          {s.monteCarlo && s.monteCarlo.chanceByTarget !== null && <Figure label="Chance by target" value={`${s.monteCarlo.chanceByTarget}%`} hint="Share of simulations that finish by the target date" />}
-          {data.target && <Figure label="Target" value={niceDate(data.target)} />}
-          {s.baseline && <Figure label="Scope vs baseline" value={`${s.baseline.scopeChange >= 0 ? '+' : ''}${fmt(s.baseline.scopeChange)}${s.baseline.scopePercent !== null ? ` (${s.baseline.scopePercent >= 0 ? '+' : ''}${s.baseline.scopePercent}%)` : ''}`} hint={`Against ${s.baseline.name} of ${niceDate(s.baseline.day)}`} />}
-          {s.baseline && s.baseline.end && <Figure label="Vs baseline plan" value={slipText(s.baseline.slipDays)} hint={`Predicted date against ${niceDate(s.baseline.end)} planned in ${s.baseline.name}`} />}
-        </Inline>
+        <Stack space="space.100">
+          <Inline space="space.300" shouldWrap alignBlock="end">
+            <Figure label="Done" value={`${s.percent}%`} />
+            <Figure label="Remaining" value={fmt(s.remaining)} />
+            {s.monteCarlo
+              ? <Figure label="Likely done by" value={niceDate(s.monteCarlo.p85)} hint={`85% of ${s.monteCarlo.runs} Monte Carlo simulations from the last ${s.monteCarlo.weeks} weeks of throughput finish by then. 50%: ${niceDate(s.monteCarlo.p50)}, 95%: ${s.monteCarlo.p95 ? niceDate(s.monteCarlo.p95) : 'over 5 years'}.`} />
+              : <Figure label="Likely done by" value={forecast} hint="At the current velocity (average of the last 4 weeks)" />}
+            {data.target && (s.monteCarlo && s.monteCarlo.chanceByTarget !== null
+              ? <Figure label={`Chance by ${niceDate(data.target)}`} value={`${s.monteCarlo.chanceByTarget}%`} hint="Share of simulations that finish by the target date" />
+              : <Figure label="Target" value={niceDate(data.target)} />)}
+            <Button appearance="subtle" spacing="compact" onClick={() => setDetails(!details)}>{details ? 'Hide details' : 'Show details'}</Button>
+          </Inline>
+          {details && (
+            <Inline space="space.300" shouldWrap>
+              {s.extra.map((l) => <Figure key={l.name} label={l.name} value={fmt(l.value)} />)}
+              <Figure label="Scope change" value={`${s.scopeChange >= 0 ? '+' : ''}${fmt(s.scopeChange)}`} hint={`Since ${niceDate(data.start)}`} />
+              <Figure label="Velocity / week" value={fmt(s.velocityPerWeek)} hint="Done line, average of the last 4 weeks" />
+              {s.monteCarlo && <Figure label="Predicted (velocity)" value={forecast} hint="At the current velocity (average of the last 4 weeks)" />}
+              {data.target && s.monteCarlo && s.monteCarlo.chanceByTarget !== null && <Figure label="Target" value={niceDate(data.target)} />}
+              {s.baseline && <Figure label="Scope vs baseline" value={`${s.baseline.scopeChange >= 0 ? '+' : ''}${fmt(s.baseline.scopeChange)}${s.baseline.scopePercent !== null ? ` (${s.baseline.scopePercent >= 0 ? '+' : ''}${s.baseline.scopePercent}%)` : ''}`} hint={`Against ${s.baseline.name} of ${niceDate(s.baseline.day)}`} />}
+              {s.baseline && s.baseline.end && <Figure label="Vs baseline plan" value={slipText(s.baseline.slipDays)} hint={`Predicted date against ${niceDate(s.baseline.end)} planned in ${s.baseline.name}`} />}
+            </Inline>
+          )}
+        </Stack>
       )}
       {!compact && id && !embedded && (
         <BaselineBar id={id} data={data} editable={editable} selected={pickBaseline(raw)?.id || NONE}
@@ -348,16 +359,6 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
 
 // ---------- editor ----------
 
-const SCOPE_TYPES = [
-  { value: 'issue', label: 'Everything below an issue (Epic, Initiative, Story...)' },
-  { value: 'jql', label: 'JQL query' },
-];
-const MEASURES = [
-  { value: 'count', label: 'Issue count' },
-  { value: 'storyPoints', label: 'Story points' },
-  { value: 'field', label: 'Custom field' },
-];
-
 const pick = (options, ids) => options.filter((o) => ids.includes(o.value));
 const values = (sel) => (Array.isArray(sel) ? sel : sel ? [sel] : []).map((o) => o.value);
 
@@ -373,6 +374,13 @@ export const emptyBurnup = (meta) => ({
   },
 });
 
+const SIMPLE_MEASURES = [{ value: 'count', label: 'Issues' }, { value: 'storyPoints', label: 'Story points' }];
+const KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/;
+
+/**
+ * FRG-60: simple by default - the top issue, measure, target date and an optional name; everything else is in
+ * "Advanced settings" with defaults that fit most teams (story level, Jira's Done category, whole history).
+ */
 export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
   const [meta, setMeta] = useState(null);
   const [name, setName] = useState(initial.name || '');
@@ -380,11 +388,14 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
   const [errors, setErrors] = useState([]);
   const [preview, setPreview] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [advanced, setAdvanced] = useState(null);   // null = decide once meta is known
 
   useEffect(() => {
     call('getMeta').then((m) => {
       setMeta(m);
       if (!initial.id && !initial.config.doneStatuses.length && m.defaultDone) setCfg((c) => ({ ...c, doneStatuses: m.defaultDone }));
+      // an existing burnup with non-default settings opens them, so nothing is hidden by surprise
+      if (initial.id) setAdvanced(advancedChanges(initial.config, m.defaultDone || []).length > 0);
     });
   }, []);
   if (!meta) return <Spinner label="Loading statuses and fields" />;
@@ -398,110 +409,170 @@ export const BurnupEditor = ({ initial, onSaved, onCancel }) => {
   // FRG-59: burnups saved before the level choice count every level (sub-tasks as set) - shown that way until saved
   const levels = cfg.scope.levels || (meta.levels || []).map((l) => l.level).filter((l) => l !== -1 || cfg.scope.includeSubtasks);
   const toggleLevel = (level, on) => setScope({ levels: on ? [...new Set([...levels, level])] : levels.filter((l) => l !== level) });
-  const levelPicker = (
-    <Stack space="space.050">
-      <Label labelFor="b-level-0">Count these levels</Label>
-      {(meta.levels || []).map((l) => (
-        <Checkbox key={l.level} id={`b-level-${l.level}`} label={l.name} isChecked={levels.includes(l.level)} onChange={(e) => toggleLevel(l.level, e.target.checked)} />
-      ))}
-      <Text size="small" color="color.text.subtle">From your Jira hierarchy. Usually the story level: Epics and levels above only group the work. Levels above Epic (e.g. Initiative) come with Jira Premium.</Text>
-    </Stack>
-  );
+  const changed = advancedChanges(cfg, meta.defaultDone || []);
+  const showAdvanced = advanced === null ? false : advanced;
+  const isJql = cfg.scope.type === 'jql';
 
+  /** Empty name: "KEY summary" of the top issue (read as the user), else the query. */
+  const autoName = async () => {
+    if (name.trim()) return name.trim();
+    if (!isJql && KEY_RE.test(cfg.scope.issueKey.trim().toUpperCase())) {
+      const key = cfg.scope.issueKey.trim().toUpperCase();
+      const issue = await browserJira('GET', `/rest/api/3/issue/${key}?fields=summary`).catch(() => null);
+      return issue ? `${key} ${issue.fields?.summary || ''}`.trim().slice(0, 120) : key;
+    }
+    return isJql ? cfg.scope.jql.slice(0, 80) : '';
+  };
   const save = async () => {
     setSaving(true);
-    const r = await call('saveBurnup', { id: initial.id, name, config: cfg });
+    const finalName = await autoName();
+    const r = await call('saveBurnup', { id: initial.id, name: finalName, config: cfg });
     setSaving(false);
     if (r.errors || r.error) setErrors(r.errors || [r.error]);
     else onSaved(r.burnup);
   };
 
+  const summary = [
+    isJql ? 'JQL scope' : null,
+    `counting ${cfg.scope.levels ? levelsLabel(levels) : 'all levels'}`,
+    changed.includes('Done statuses') ? `Done = ${cfg.doneStatuses.length} chosen statuses` : 'Done = Jira\'s Done statuses',
+    cfg.lines.length ? `${cfg.lines.length} status line${cfg.lines.length > 1 ? 's' : ''}` : null,
+    cfg.start || cfg.end ? `${cfg.start || 'first issue'} - ${cfg.end || 'today'}` : 'whole history',
+  ].filter(Boolean).join(' · ');
+
   return (
     <Stack space="space.200">
       <Errors title="Cannot save" errors={errors} />
-      <Stack space="space.050">
-        <Label labelFor="b-name">Name</Label>
-        <Textfield id="b-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Release R-2027-03-16 - portal" />
-      </Stack>
 
       <Box xcss={CARD}>
         <Stack space="space.150">
-          <Heading size="small" as="h3">Scope</Heading>
-          <RadioGroup name="scope-type" options={SCOPE_TYPES} value={cfg.scope.type} onChange={(e) => setScope({ type: e.target.value })} />
-          {cfg.scope.type === 'issue' ? (
-            <Stack space="space.100">
-              <Label labelFor="b-top">Top issue key</Label>
-              <Textfield id="b-top" value={cfg.scope.issueKey} placeholder="e.g. CCD-18" onChange={(e) => setScope({ issueKey: e.target.value })} />
-              <Label labelFor="b-filter">Only issues matching (optional JQL)</Label>
-              <TextArea id="b-filter" value={cfg.scope.filterJql} minimumRows={1} isMonospaced placeholder="e.g. issuetype != Bug"
-                onChange={(e) => setScope({ filterJql: e.target.value })} />
-              <Text size="small" color="color.text.subtle">Issues below the top issue (Epic, Initiative or any level), found level by level; the top issue itself is not counted.</Text>
-              {levelPicker}
-            </Stack>
+          {isJql ? (
+            <SectionMessage appearance="information" title="Tracking a JQL query">
+              <Text>{cfg.scope.jql || 'Enter the query in Advanced settings.'}</Text>
+            </SectionMessage>
           ) : (
-            <Stack space="space.100">
-              <Label labelFor="b-jql">JQL</Label>
-              <TextArea id="b-jql" value={cfg.scope.jql} minimumRows={2} isMonospaced placeholder='e.g. fixVersion = "R-2027-03-16"'
-                onChange={(e) => setScope({ jql: e.target.value })} />
-              {levelPicker}
+            <Stack space="space.050">
+              <Label labelFor="b-top">What do you want to track?</Label>
+              <Textfield id="b-top" value={cfg.scope.issueKey} placeholder="Epic, Initiative or any parent issue, e.g. CCD-18"
+                onChange={(e) => setScope({ issueKey: e.target.value })} />
+              <Text size="small" color="color.text.subtle">Everything below this issue is tracked, across projects.</Text>
             </Stack>
           )}
-        </Stack>
-      </Box>
-
-      <Box xcss={CARD}>
-        <Stack space="space.150">
-          <Heading size="small" as="h3">Measure</Heading>
-          <RadioGroup name="measure" options={MEASURES} value={cfg.measure.type} onChange={(e) => setMeasure({ type: e.target.value })} />
-          {cfg.measure.type === 'storyPoints' && (
-            <Text size="small" color="color.text.subtle">{meta.storyPoints.length ? `Uses ${meta.storyPoints.join(' or ')} (first filled value).` : 'This site has no story point field - choose a custom field.'}</Text>
-          )}
-          {cfg.measure.type === 'field' && (
-            <Box xcss={WIDE}>
-              <Select inputId="b-field" options={fieldOptions} placeholder="Choose a number field"
-                value={fieldOptions.find((o) => o.value === cfg.measure.fieldId)} onChange={(o) => setMeasure({ fieldId: o?.value || '' })} />
-            </Box>
-          )}
-          {cfg.measure.type !== 'count' && (
-            <Inline space="space.100" alignBlock="center">
-              <Label labelFor="b-unest">Value for unestimated issues</Label>
-              <Textfield id="b-unest" type="number" width={80} value={String(cfg.unestimated)} onChange={(e) => set({ unestimated: e.target.value })} />
-            </Inline>
-          )}
-        </Stack>
-      </Box>
-
-      <Box xcss={CARD}>
-        <Stack space="space.150">
-          <Heading size="small" as="h3">Finished work (Done line)</Heading>
-          <Select inputId="b-done" isMulti options={meta.statuses} value={pick(meta.statuses, cfg.doneStatuses)}
-            onChange={(sel) => set({ doneStatuses: values(sel) })} placeholder="Statuses that count as finished" />
-          <Heading size="small" as="h3">Additional lines</Heading>
-          <Text size="small" color="color.text.subtle">Each line counts the issues whose status on that day is one of the chosen statuses, e.g. "Delivered" = Ready for UAT Deployment, In UAT Test, Ready for PROD, Done.</Text>
-          {cfg.lines.map((l, i) => (
-            <Inline key={`line-${i}`} space="space.100" alignBlock="start" shouldWrap>
-              <Textfield id={`b-line-${i}`} width={200} value={l.name} placeholder="Line name" onChange={(e) => setLine(i, { name: e.target.value })} />
-              <Box xcss={xcss({ minWidth: '420px' })}>
-                <Select inputId={`b-line-st-${i}`} isMulti options={meta.statuses} value={pick(meta.statuses, l.statuses)}
-                  onChange={(sel) => setLine(i, { statuses: values(sel) })} placeholder="Statuses" />
-              </Box>
-              <Button appearance="subtle" onClick={() => set({ lines: cfg.lines.filter((_, j) => j !== i) })}>Remove</Button>
-            </Inline>
-          ))}
-          {cfg.lines.length < 6 && <Box><Button onClick={() => set({ lines: [...cfg.lines, { name: '', statuses: [] }] })}>Add line</Button></Box>}
-        </Stack>
-      </Box>
-
-      <Box xcss={CARD}>
-        <Stack space="space.150">
-          <Heading size="small" as="h3">Period</Heading>
+          <Stack space="space.050">
+            <Label labelFor="b-measure">Measure</Label>
+            <RadioGroup name="b-measure" options={SIMPLE_MEASURES} value={cfg.measure.type === 'field' ? '' : cfg.measure.type}
+              onChange={(e) => setMeasure({ type: e.target.value })} />
+            {cfg.measure.type === 'storyPoints' && !meta.storyPoints.length && (
+              <Text size="small" color="color.text.subtle">This site has no story point field - use a custom field in Advanced settings.</Text>
+            )}
+            {cfg.measure.type === 'field' && <Text size="small" color="color.text.subtle">Custom field - see Advanced settings.</Text>}
+          </Stack>
           <Inline space="space.200" shouldWrap>
-            <Stack space="space.050"><Label labelFor="b-start">From</Label><DatePicker id="b-start" value={cfg.start || undefined} placeholder="first issue" onChange={(v) => set({ start: v || '' })} /></Stack>
-            <Stack space="space.050"><Label labelFor="b-end">To</Label><DatePicker id="b-end" value={cfg.end || undefined} placeholder="today" onChange={(v) => set({ end: v || '' })} /></Stack>
-            <Stack space="space.050"><Label labelFor="b-target">Target date</Label><DatePicker id="b-target" value={cfg.target || undefined} placeholder="none" onChange={(v) => set({ target: v || '' })} /></Stack>
+            <Stack space="space.050">
+              <Label labelFor="b-target">Target date (optional)</Label>
+              <DatePicker id="b-target" value={cfg.target || undefined} placeholder="none" onChange={(v) => set({ target: v || '' })} />
+            </Stack>
+            <Stack space="space.050">
+              <Label labelFor="b-name">Name (optional)</Label>
+              <Box xcss={WIDE}>
+                <Textfield id="b-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Defaults to the issue key and summary" />
+              </Box>
+            </Stack>
           </Inline>
         </Stack>
       </Box>
+
+      <Stack space="space.075">
+        <Box>
+          <Button appearance="subtle" spacing="compact" onClick={() => setAdvanced(!showAdvanced)}>
+            {showAdvanced ? 'Hide advanced settings' : 'Advanced settings'}
+          </Button>
+        </Box>
+        {!showAdvanced && <Text size="small" color="color.text.subtlest">{summary}</Text>}
+      </Stack>
+
+      {showAdvanced && (
+        <Stack space="space.200">
+          <Box xcss={CARD}>
+            <Stack space="space.150">
+              <Heading size="small" as="h3">Scope</Heading>
+              <Checkbox label="Use a JQL query instead of a parent issue" isChecked={isJql} onChange={(e) => setScope({ type: e.target.checked ? 'jql' : 'issue' })} />
+              {isJql ? (
+                <Stack space="space.050">
+                  <Label labelFor="b-jql">JQL</Label>
+                  <TextArea id="b-jql" value={cfg.scope.jql} minimumRows={2} isMonospaced placeholder='e.g. fixVersion = "R-2027-03-16"'
+                    onChange={(e) => setScope({ jql: e.target.value })} />
+                </Stack>
+              ) : (
+                <Stack space="space.050">
+                  <Label labelFor="b-filter">Only issues matching (optional JQL)</Label>
+                  <TextArea id="b-filter" value={cfg.scope.filterJql} minimumRows={1} isMonospaced placeholder="e.g. issuetype != Bug"
+                    onChange={(e) => setScope({ filterJql: e.target.value })} />
+                </Stack>
+              )}
+              <Stack space="space.050">
+                <Label labelFor="b-level-0">Count these levels</Label>
+                {(meta.levels || []).map((l) => (
+                  <Checkbox key={l.level} id={`b-level-${l.level}`} label={l.name} isChecked={levels.includes(l.level)} onChange={(e) => toggleLevel(l.level, e.target.checked)} />
+                ))}
+                <Text size="small" color="color.text.subtle">Default: the story level - Epics and levels above only group the work. Levels above Epic (e.g. Initiative) come with Jira Premium.</Text>
+              </Stack>
+            </Stack>
+          </Box>
+
+          <Box xcss={CARD}>
+            <Stack space="space.150">
+              <Heading size="small" as="h3">Measure</Heading>
+              <Box xcss={WIDE}>
+                <Select inputId="b-field" isClearable options={fieldOptions} placeholder="Use a custom number field instead"
+                  value={cfg.measure.type === 'field' ? fieldOptions.find((o) => o.value === cfg.measure.fieldId) : null}
+                  onChange={(o) => setMeasure(o ? { type: 'field', fieldId: o.value } : { type: 'count', fieldId: '' })} />
+              </Box>
+              {cfg.measure.type === 'storyPoints' && meta.storyPoints.length > 0 && (
+                <Text size="small" color="color.text.subtle">{`Story points from ${meta.storyPoints.join(' or ')} (first filled value).`}</Text>
+              )}
+              {cfg.measure.type !== 'count' && (
+                <Inline space="space.100" alignBlock="center">
+                  <Label labelFor="b-unest">Value for unestimated issues</Label>
+                  <Textfield id="b-unest" type="number" width={80} value={String(cfg.unestimated)} onChange={(e) => set({ unestimated: e.target.value })} />
+                </Inline>
+              )}
+            </Stack>
+          </Box>
+
+          <Box xcss={CARD}>
+            <Stack space="space.150">
+              <Heading size="small" as="h3">Finished work (Done line)</Heading>
+              <Select inputId="b-done" isMulti options={meta.statuses} value={pick(meta.statuses, cfg.doneStatuses)}
+                onChange={(sel) => set({ doneStatuses: values(sel) })} placeholder="Statuses that count as finished" />
+              <Text size="small" color="color.text.subtle">Default: all statuses in Jira's Done category.</Text>
+              <Heading size="small" as="h3">Status lines</Heading>
+              <Text size="small" color="color.text.subtle">Optional extra lines, e.g. "In review" or "Delivered" = statuses an issue is in on that day.</Text>
+              {cfg.lines.map((l, i) => (
+                <Inline key={`line-${i}`} space="space.100" alignBlock="start" shouldWrap>
+                  <Textfield id={`b-line-${i}`} width={200} value={l.name} placeholder="Line name" onChange={(e) => setLine(i, { name: e.target.value })} />
+                  <Box xcss={xcss({ minWidth: '420px' })}>
+                    <Select inputId={`b-line-st-${i}`} isMulti options={meta.statuses} value={pick(meta.statuses, l.statuses)}
+                      onChange={(sel) => setLine(i, { statuses: values(sel) })} placeholder="Statuses" />
+                  </Box>
+                  <Button appearance="subtle" onClick={() => set({ lines: cfg.lines.filter((_, j) => j !== i) })}>Remove</Button>
+                </Inline>
+              ))}
+              {cfg.lines.length < 6 && <Box><Button onClick={() => set({ lines: [...cfg.lines, { name: '', statuses: [] }] })}>Add line</Button></Box>}
+            </Stack>
+          </Box>
+
+          <Box xcss={CARD}>
+            <Stack space="space.150">
+              <Heading size="small" as="h3">Period</Heading>
+              <Inline space="space.200" shouldWrap>
+                <Stack space="space.050"><Label labelFor="b-start">From</Label><DatePicker id="b-start" value={cfg.start || undefined} placeholder="first issue" onChange={(v) => set({ start: v || '' })} /></Stack>
+                <Stack space="space.050"><Label labelFor="b-end">To</Label><DatePicker id="b-end" value={cfg.end || undefined} placeholder="today" onChange={(v) => set({ end: v || '' })} /></Stack>
+              </Inline>
+            </Stack>
+          </Box>
+        </Stack>
+      )}
 
       <Inline space="space.100">
         <Button appearance="primary" isDisabled={saving} onClick={save}>Save</Button>
