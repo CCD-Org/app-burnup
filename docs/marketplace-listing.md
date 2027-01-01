@@ -59,10 +59,24 @@ Burnup Charts works for anything you can describe: everything below an Epic or I
 5. Dashboard with two burnup widgets
 6. Excel export opened (Summary and Scope changes sheets)
 
+## Vendor
+
+The app is listed under a **new Marketplace vendor** (not the hobly one). The Marketplace lists a Forge app only from the
+developer space linked to the vendor that owns the listing (the Sprint Summary listing was blocked by exactly this).
+
+1. Create the vendor (Marketplace partner profile) and a developer space linked to it.
+2. Register the app there: `forge register` in that developer space -> new app id in `manifest.yml` (`app.id`).
+   Preferred over transferring the current app (c928befb-...): a transfer needs an Atlassian support ticket (none on
+   the 1st-2nd of a month), and the current app has no customers yet - only TEST/UAT data, which a new app id leaves
+   behind (burnups are re-created once).
+3. Give the CI/CD platform's Forge account access to the new developer space (deploys run through the platform).
+4. Deploy development -> staging -> production with the new id, then create the listing from the developer console
+   (Distribute -> Marketplace).
+
 ## Before submitting
 
 - [ ] `forge eligibility -e production` reports Runs on Atlassian (development 2.5.0: eligible, checked 2027-01-01)
-- [ ] Vendor / developer space that owns the app is the one used for the listing (see the Sprint Summary listing issue)
+- [ ] App registered in the developer space of the new vendor (see "Vendor" below)
 - [ ] Privacy policy, EULA (Atlassian standard EULA is fine), support URL and documentation page
 - [ ] Pricing set in the Marketplace, free tier 1-10 users
 - [ ] Production deployed with `licensing.enabled: true`; test a lapsed license on a non-production install
