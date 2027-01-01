@@ -53,6 +53,8 @@ Jak liczone (`src/lib/burnup.js`):
   - baselines (FRG-50, do 5) i notatki (FRG-51, do 50) w samym burnupie (`src/lib/plan.js`) - zmienia tylko wlasciciel
   - Monte Carlo (FRG-52, `src/lib/forecast.js`): 2000 symulacji z 12 tygodni przepustowosci, deterministyczne; 50/85/95%
   - eksport Excel (FRG-55): przycisk w ramce wykresu, arkusze w `static/chart/src/sheets.js`, zapis bez bibliotek (`xlsx.js`)
+  - eksport PowerPoint (FRG-54): `static/chart/src/pptx.js` - slajd z natywnym, edytowalnym wykresem (dane w osadzonym
+    skoroszycie, os dat, Done jako obszar) i slajd z kluczowymi liczbami i notatkami; tylko dane wykresu, bez klucza zadan
   - licencja (FRG-57): `app.licensing.enabled`; `license.active === false` -> resolvery i widget odmawiaja, dzienny job
     pomija strone; brak obiektu licencji (development, free) = pelny dostep. Szkic listingu: `docs/marketplace-listing.md`
 - os: co dzien do 62 dni, co tydzien do roku, dalej co 14 dni; okno maks. 2 lata; limit 5000 zadan / 20 s

@@ -71,3 +71,8 @@ body {
 .export:hover { background: var(--ds-background-neutral-hovered, #091E4224); }
 .export:disabled { cursor: default; color: var(--ds-text-disabled, #091E424F); }
 .export-error { color: var(--ds-text-danger, #AE2E24); }
+
+/* FRG-54: "Export  [Excel] [PowerPoint]" at the end of the legend */
+.export-group { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.export-group .export { margin-left: 0; }
+.export-label { color: var(--ds-text-subtlest, #626F86); font-size: 12px; }
