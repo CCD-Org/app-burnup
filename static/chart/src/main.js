@@ -114,13 +114,26 @@ function render() {
     }
   }
 
+  // Notes (FRG-51): numbered markers on the date axis (1 = oldest, as in the list under the chart)
+  const axisDates = [...new Set(dates)].sort();
+  const nearest = (day) => axisDates.reduce((best, d) => (Math.abs(dayMs(d) - dayMs(day)) < Math.abs(dayMs(best) - dayMs(day)) ? d : best), axisDates[0]);
+  const notes = (data.notes || []).map((n, i) => ({ ...n, n: i + 1, at: nearest(n.day) }));
+  for (const n of notes) {
+    const x = sx(dayMs(n.day));
+    if (x < M.left || x > M.left + pw) continue;
+    el('line', { x1: x, x2: x, y1: M.top, y2: M.top + ph, class: 'note-line' }, svg);
+    const g = el('g', { class: 'note' }, svg);
+    el('circle', { cx: x, cy: M.top + ph, r: 7 }, g);
+    el('text', { x, y: M.top + ph + 3.5, 'text-anchor': 'middle' }, g).textContent = String(n.n);
+    el('title', {}, g).textContent = `${n.day}: ${n.text}`;
+  }
+
   // Hover: crosshair, dots and tooltip card
   const hover = el('g', { class: 'hover hidden' }, svg);
   const cross = el('line', { y1: M.top, y2: M.top + ph, class: 'crosshair' }, hover);
   const dots = data.lines.map((l) => el('circle', { r: 4, class: `dot ${cls[l]}` }, hover));
   const tip = html('div', 'tooltip hidden', app);
   const hit = el('rect', { x: M.left, y: M.top, width: pw, height: ph, class: 'hit' }, svg);
-  const axisDates = [...new Set(dates)].sort();
   const move = (evt) => {
     const box = svg.getBoundingClientRect();
     const px = evt.clientX - box.left;
@@ -141,6 +154,7 @@ function render() {
       html('span', 'tip-label', row, l);
       html('span', 'tip-value', row, fmt(v));
     });
+    for (const n of notes.filter((x) => x.at === date)) html('div', 'tip-note', tip, `${n.n}. ${n.text}`);
     hover.setAttribute('class', 'hover');
     tip.className = 'tooltip';
     const left = x + 14 + tip.offsetWidth > width ? x - 14 - tip.offsetWidth : x + 14;

@@ -53,3 +53,9 @@ body {
 .c-x4 { color: var(--ds-chart-orange-bold, #E56910); }
 .c-x5 { color: var(--ds-chart-lime-bold, #6A9A23); }
 .c-x6 { color: var(--ds-chart-yellow-bold, #B38600); }
+
+/* Notes (FRG-51) */
+.note-line { stroke: var(--ds-border-accent-purple, #8F7EE7); stroke-width: 1; stroke-dasharray: 2 3; }
+.note circle { fill: var(--ds-background-accent-purple-subtler, #DFD8FD); stroke: var(--ds-border-accent-purple, #8F7EE7); stroke-width: 1; }
+.note text { fill: var(--ds-text-accent-purple, #5E4DB2); font-size: 9px; font-weight: 700; pointer-events: none; }
+.tip-note { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--ds-border, #DCDFE4); color: var(--ds-text-accent-purple, #5E4DB2); max-width: 240px; white-space: normal; }

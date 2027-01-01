@@ -22,7 +22,7 @@ async function loadChart({ id, config, embedded }) {
     const h = unpackHist(r.hist);
     if (!h) return { pending: true };
     return { ...chartFromHistory(h, r.config), measureLabel: h.label, history: { since: h.since, at: h.at }, embedded: true,
-      baselines: r.baseline ? [r.baseline] : [] };
+      baselines: r.baseline ? [r.baseline] : [], notes: r.notes || [] };
   }
   let cfg = config;
   let hist = null;
@@ -36,7 +36,7 @@ async function loadChart({ id, config, embedded }) {
   }
   const { config: norm, errors } = normaliseConfig(cfg);
   if (errors.length) return { error: errors.join(' ') };
-  return { ...(await compute(norm, browserJira, hist, todayUtc(), BROWSER_BUDGET_MS)), baselines: saved?.baselines || [] };
+  return { ...(await compute(norm, browserJira, hist, todayUtc(), BROWSER_BUDGET_MS)), baselines: saved?.baselines || [], notes: saved?.notes || [] };
 }
 
 // Form sections in the Jira style: a heading and fields, no boxes.
@@ -167,6 +167,66 @@ const BaselineBar = ({ id, data, editable, selected, onSelect, onChange }) => {
   );
 };
 
+// ---------- notes (FRG-51) ----------
+
+const NotesBar = ({ id, data, editable, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const [day, setDay] = useState(data.today);
+  const [text, setText] = useState('');
+  const [error, setError] = useState(null);
+  const notes = data.notes || [];
+  const add = async () => {
+    const r = await call('addNote', { id, note: { day, text } });
+    if (r.error) { setError(r.error); return; }
+    setOpen(false); setText(''); setError(null);
+    onChange(r.notes);
+  };
+  const remove = async (noteId) => {
+    const r = await call('deleteNote', { id, noteId });
+    if (r.error) { setError(r.error); return; }
+    onChange(r.notes);
+  };
+  if (!notes.length && !editable) return null;
+  return (
+    <Stack space="space.100">
+      <Inline space="space.100" alignBlock="center" spread="space-between">
+        <Heading size="xsmall" as="h3">{`Notes${notes.length ? ` (${notes.length})` : ''}`}</Heading>
+        {editable && <Button spacing="compact" onClick={() => { setDay(data.today); setOpen(true); }}>Add note</Button>}
+      </Inline>
+      {!notes.length && <Text size="small" color="color.text.subtle">Mark events on the chart: scope added by the client, a holiday, a blocked week.</Text>}
+      {[...notes].reverse().map((n, i) => (
+        <Inline key={n.id} space="space.100" alignBlock="center">
+          <Lozenge>{String(notes.length - i)}</Lozenge>
+          <Text color="color.text.subtle">{niceDate(n.day)}</Text>
+          <Text>{n.text}</Text>
+          {editable && <Button appearance="subtle" spacing="compact" onClick={() => remove(n.id)}>Delete</Button>}
+        </Inline>
+      ))}
+      {error && <Errors errors={[error]} />}
+      <ModalTransition>
+        {open && (
+          <Modal onClose={() => setOpen(false)}>
+            <ModalHeader><ModalTitle>Add note</ModalTitle></ModalHeader>
+            <ModalBody>
+              <Stack space="space.150">
+                <Label labelFor="note-day">Date</Label>
+                <DatePicker id="note-day" value={day} onChange={(v) => setDay(v)} />
+                <Label labelFor="note-text">Note</Label>
+                <TextArea id="note-text" value={text} maxLength={200} placeholder="What happened on this day?" onChange={(e) => setText(e.target.value)} />
+                <Text size="small" color="color.text.subtle">Everyone who can see this burnup sees its notes, also on dashboards.</Text>
+              </Stack>
+            </ModalBody>
+            <ModalFooter>
+              <Button appearance="subtle" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button appearance="primary" isDisabled={!text.trim()} onClick={add}>Add note</Button>
+            </ModalFooter>
+          </Modal>
+        )}
+      </ModalTransition>
+    </Stack>
+  );
+};
+
 const slipText = (d) => (d === null || d === undefined ? '-' : d === 0 ? 'On plan' : d > 0 ? `${d} days late` : `${-d} days early`);
 
 export const BurnupChart = ({ id, config, compact = false, embedded = false, fitHeight, editable = false }) => {
@@ -240,6 +300,7 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
         </Text>
         <Button appearance="subtle" spacing="compact" onClick={() => setTable(!table)}>{table ? 'View as chart' : 'View as table'}</Button>
       </Inline>}
+      {!compact && id && !embedded && <NotesBar id={id} data={data} editable={editable} onChange={(notes) => setData({ ...raw, notes })} />}
     </Stack>
   );
 };
