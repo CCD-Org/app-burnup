@@ -64,3 +64,11 @@ body {
 .mc-band { fill: var(--ds-background-accent-blue-subtlest, #E9F2FF); opacity: 0.8; }
 .mc-tick { stroke: var(--ds-border-accent-blue, #1D7AFC); stroke-width: 1.5; }
 .mc-label { fill: var(--ds-text-accent-blue, #0055CC); font-size: 10px; font-weight: 600; }
+
+/* Excel export (FRG-55) */
+.export { margin-left: auto; font: inherit; font-weight: 500; padding: 2px 8px; border-radius: 3px; cursor: pointer;
+  border: none; background: var(--ds-background-neutral, #091E420F); color: var(--ds-text, #172B4D); }
+.export:hover { background: var(--ds-background-neutral-hovered, #091E4224); }
+.export:disabled { cursor: default; color: var(--ds-text-disabled, #091E424F); }
+.export-link { color: var(--ds-link, #0C66E4); }
+.export-error { color: var(--ds-text-danger, #AE2E24); }

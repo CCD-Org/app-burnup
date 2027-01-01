@@ -36,7 +36,8 @@ async function loadChart({ id, config, embedded }) {
   }
   const { config: norm, errors } = normaliseConfig(cfg);
   if (errors.length) return { error: errors.join(' ') };
-  return { ...(await compute(norm, browserJira, hist, todayUtc(), BROWSER_BUDGET_MS)), baselines: saved?.baselines || [], notes: saved?.notes || [] };
+  return { ...(await compute(norm, browserJira, hist, todayUtc(), BROWSER_BUDGET_MS)), baselines: saved?.baselines || [], notes: saved?.notes || [],
+    name: saved?.name || 'preview' };
 }
 
 // Form sections in the Jira style: a heading and fields, no boxes.
@@ -70,17 +71,35 @@ const Figure = ({ label, value, hint }) => {
 // ---------- chart ----------
 
 /** Sends the computed chart to the Frame app (static/chart) - on load and whenever the Frame says it is ready. */
-const useChartFrame = (payload) => {
+const useChartFrame = (payload, onExport) => {
   const context = useProductContext();
   const localId = context?.localId;
   useEffect(() => {
     if (!payload || !context) return undefined;
+    const mine = (msg) => !msg?.localId || !localId || msg.localId === localId;
     const send = () => events.emit('burnup-chart:data', { localId, data: payload });
-    const sub = events.on('burnup-chart:ready', (msg) => { if (!msg?.localId || !localId || msg.localId === localId) send(); });
+    const sub = events.on('burnup-chart:ready', (msg) => { if (mine(msg)) send(); });
+    // FRG-55: the Frame asks for the export data (button click there), builds the .xlsx and downloads it
+    const exp = onExport ? events.on('burnup-chart:export-request', (msg) => {
+      if (!mine(msg)) return;
+      onExport().then((extra) => events.emit('burnup-chart:export-data', { localId, ...extra }))
+        .catch((e) => events.emit('burnup-chart:export-data', { localId, error: String(e?.message || e) }));
+    }) : null;
     send();
-    return () => { sub.then((s) => s.unsubscribe()); };
+    return () => { sub.then((s) => s.unsubscribe()); if (exp) exp.then((s) => s.unsubscribe()); };
   }, [payload, localId]);
 };
+
+/** Summaries of the keys the viewer can see (bulk fetch skips the rest). */
+export async function issueSummaries(keys) {
+  const out = {};
+  const list = [...new Set(keys)];
+  for (let i = 0; i < list.length; i += 100) {
+    const r = await browserJira('POST', '/rest/api/3/issue/bulkfetch', { issueIdsOrKeys: list.slice(i, i + 100), fields: ['summary'] });
+    for (const x of r.issues || []) out[x.key] = x.fields?.summary || '';
+  }
+  return out;
+}
 
 const DataTable = ({ data }) => {
   const dates = [...new Set(data.series.map((p) => p.date))].sort();
@@ -248,8 +267,15 @@ export const BurnupChart = ({ id, config, compact = false, embedded = false, fit
   }, [dep]);
   const ok = data && !data.error && data.summary?.issues > 0;
   const height = plotHeight(fitHeight);
-  const payload = useMemo(() => (ok ? { ...data, compact, height } : null), [data, compact, height]);
-  useChartFrame(payload);
+  // the Frame gets the chart without the issue list (kept here; sent only for an export); export only on the app page
+  const exportable = ok && !embedded && !compact;
+  const payload = useMemo(() => (ok ? { ...data, issues: undefined, compact, height, exportable } : null), [data, compact, height, exportable]);
+  useChartFrame(payload, exportable ? async () => {
+    const changes = id ? await call('getChanges', { id, months: 25 }) : null;
+    const rows = changes && !changes.error ? changes : null;
+    const summaries = await issueSummaries([...(data.issues || []).map((i) => i.key), ...(rows ? rows.rows.map((r) => r.key) : [])]);
+    return { name: data.name, issues: data.issues || [], summaries, changes: rows };
+  } : null);
 
   if (!data) return <Spinner label="Loading issues and status history" />;
   if (data.error) return <Errors errors={[data.error]} />;

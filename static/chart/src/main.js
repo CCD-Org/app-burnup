@@ -2,6 +2,8 @@
 // Data comes from the UI Kit host over the Events API (the host already computed it with the resolver).
 import { events, view } from '@forge/bridge';
 import { byLine, dateTicks, dayMs, niceTicks, shortDate, stepArea, stepPath, valueAt } from './scale';
+import { burnupSheets, fileName } from './sheets';
+import { xlsx } from './xlsx';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const BASE_CLASS = { Scope: 'c-scope', Done: 'c-done', Ideal: 'c-ideal', Forecast: 'c-forecast', Baseline: 'c-baseline' };
@@ -62,6 +64,17 @@ function render() {
     const item = html('span', 'legend-item', legend);
     html('span', `swatch ${cls[l]} ${STRAIGHT.has(l) ? 'dashed' : l === 'Done' ? 'area' : ''}`, item);
     html('span', '', item, l);
+  }
+  if (data.exportable) {
+    const btn = html('button', 'export', legend, exportState.busy ? 'Preparing...' : 'Export to Excel');
+    btn.type = 'button';
+    btn.disabled = exportState.busy;
+    btn.addEventListener('click', requestExport);
+    if (exportState.url) {
+      const a = html('a', 'export-link', legend, 'Download file');
+      a.href = exportState.url; a.download = exportState.file;
+    }
+    if (exportState.error) html('span', 'export-error', legend, exportState.error);
   }
 
   const dates = data.series.map((p) => p.date);
@@ -180,6 +193,27 @@ function render() {
   hit.addEventListener('mouseleave', () => { hover.setAttribute('class', 'hover hidden'); tip.className = 'tooltip hidden'; });
 }
 
+// ---------- Excel export (FRG-55): button here -> host sends issues, summaries, scope changes -> file ----------
+const exportState = { busy: false, url: null, file: null, error: null };
+function requestExport() {
+  exportState.busy = true; exportState.error = null;
+  render();
+  events.emit('burnup-chart:export-request', { localId });
+}
+function onExportData(msg) {
+  if (msg?.localId && localId && msg.localId !== localId) return;
+  exportState.busy = false;
+  if (msg.error || !current) { exportState.error = msg.error || 'Export failed'; render(); return; }
+  const bytes = xlsx(burnupSheets({ name: msg.name, data: current, issues: msg.issues, summaries: msg.summaries, changes: msg.changes }));
+  if (exportState.url) URL.revokeObjectURL(exportState.url);
+  exportState.url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  exportState.file = fileName(msg.name, current.today);
+  const a = document.createElement('a');
+  a.href = exportState.url; a.download = exportState.file;
+  document.body.appendChild(a); a.click(); a.remove();   // if the browser blocks it, the "Download file" link stays
+  render();
+}
+
 async function main() {
   try { await view.theme.enable(); } catch (e) { /* tokens fall back to light values in CSS */ }
   try { localId = (await view.getContext())?.localId || null; } catch (e) { localId = null; }
@@ -188,6 +222,7 @@ async function main() {
     current = payload?.data || null;
     render();
   });
+  await events.on('burnup-chart:export-data', onExportData);
   new ResizeObserver(() => current && render()).observe(app);
   await events.emit('burnup-chart:ready', { localId });
 }
