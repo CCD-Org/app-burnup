@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildBurnup } from '../src/lib/burnup.js';
 import {
-  DAILY_DAYS, addChanges, applyHistory, chartFromHistory, decodeMembers, diffMembers, encodeMembers, histValue, historyKey, newHistory,
+  CHANGE_MONTHS, DAILY_DAYS, addChanges, changeRows, monthsBack, applyHistory, chartFromHistory, decodeMembers, diffMembers, encodeMembers, histValue, historyKey, newHistory,
   packHist, projectsOf, prune, recordDay, totalsOn, unpackHist,
 } from '../src/lib/history.js';
 import { snapshotJob } from '../src/lib/job.js';
@@ -151,4 +151,16 @@ test('packed storage round-trips and is smaller', () => {
   assert.deepEqual(unpackHist(p), h);
   assert.deepEqual(unpackHist(packHist({ ...h, pts: [] })).pts, []);
   assert.equal(unpackHist(null), null);
+});
+
+test('change log: months back across a year, rows newest first, cut days reported', () => {
+  assert.deepEqual(monthsBack('2027-02-10', 4), ['2027-02', '2027-01', '2026-12', '2026-11']);
+  assert.equal(monthsBack('2027-02-10', CHANGE_MONTHS + 1)[CHANGE_MONTHS], '2025-01');
+  const { rows, cut } = changeRows([{ '2027-02-03': { a: ['T-9'], r: [], e: [['T-1', 3, 5]] } }, undefined, { '2027-01-20': { a: [], r: ['T-2'], e: [], more: 4 } }]);
+  assert.deepEqual(rows, [
+    { day: '2027-02-03', kind: 'added', key: 'T-9' },
+    { day: '2027-02-03', kind: 'estimate', key: 'T-1', from: 3, to: 5 },
+    { day: '2027-01-20', kind: 'removed', key: 'T-2' },
+  ]);
+  assert.deepEqual(cut, [{ day: '2027-01-20', more: 4 }]);
 });

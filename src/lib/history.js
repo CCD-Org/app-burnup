@@ -170,5 +170,35 @@ export function addChanges(month, day, diff, cap = MAX_CHANGES_PER_DAY) {
   return { ...(month || {}), [day]: { a: cut(diff.a), r: cut(diff.r), e: cut(diff.e), ...(more ? { more } : {}) } };
 }
 
+export const CHANGE_MONTHS = 25;   // change log kept ~2 years (as the totals)
+
+/** 'YYYY-MM' of `day` and the n-1 months before it (newest first). */
+export function monthsBack(day, n) {
+  let y = Number(day.slice(0, 4));
+  let m = Number(day.slice(5, 7));
+  const out = [];
+  for (let i = 0; i < n; i += 1) {
+    out.push(`${y}-${String(m).padStart(2, '0')}`);
+    m -= 1;
+    if (m === 0) { m = 12; y -= 1; }
+  }
+  return out;
+}
+
+/** Month records -> rows newest first: { day, kind: added|removed|estimate, key, from?, to? } + days with cut lists. */
+export function changeRows(months) {
+  const rows = [];
+  const cut = [];
+  const days = Object.assign({}, ...months.filter(Boolean));
+  for (const day of Object.keys(days).sort().reverse()) {
+    const c = days[day];
+    for (const key of c.a || []) rows.push({ day, kind: 'added', key });
+    for (const key of c.r || []) rows.push({ day, kind: 'removed', key });
+    for (const [key, from, to] of c.e || []) rows.push({ day, kind: 'estimate', key, from, to });
+    if (c.more) cut.push({ day, more: c.more });
+  }
+  return { rows, cut };
+}
+
 /** Projects of the scope (issue key prefixes) - for the cheap "anything updated?" check. */
 export const projectsOf = (keys) => [...new Set([...keys].map((k) => String(k).replace(/-\d+$/, '')).filter((p) => /^[A-Z][A-Z0-9_]*$/.test(p)))].sort();

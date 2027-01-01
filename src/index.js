@@ -6,7 +6,7 @@ import {
   EMPTY_SHARE, canEdit, canEmbed, canView, chunk, defaultDoneStatuses, normaliseConfig, normaliseShare, numberFields, scopeSummary, shareSummary,
   statusOptions,
 } from './lib/burnup';
-import { HOUR_MS, historyKey } from './lib/history';
+import { CHANGE_MONTHS, HOUR_MS, changeRows, historyKey, monthsBack } from './lib/history';
 import { snapshotJob } from './lib/job';
 import { PREFIX, deleteHistory, indexEntry, loadIndex, saveIndex, updateIndex } from './lib/store';
 
@@ -198,8 +198,25 @@ resolver.define('deleteBurnup', async ({ payload, context }) => {
     if (!canEdit(b, context.accountId)) return { error: 'Only the owner can delete this burnup.' };
     await kvs.delete(`${PREFIX}${b.id}`);
     await indexDrop(b);
-    await deleteHistory(kvs, b.id);
+    await deleteHistory(kvs, b.id, true);
     return { ok: true };
+  } catch (e) { return fail(e); }
+});
+
+// ---------- scope change log (FRG-49) ----------
+
+/**
+ * Day-by-day scope changes of a saved burnup (recorded by the daily job): issue keys only - the browser loads summaries
+ * as the viewer, so keys of issues the viewer cannot see are not shown with any detail.
+ */
+resolver.define('getChanges', async ({ payload, context }) => {
+  try {
+    const b = await loadVisible(payload.id, context.accountId);
+    const n = Math.min(Math.max(Number(payload.months) || 3, 1), CHANGE_MONTHS);
+    const months = monthsBack(new Date().toISOString().slice(0, 10), n);
+    const records = await Promise.all(months.map((m) => kvs.get(`changes:${b.id}:${m}`)));
+    const hist = await kvs.get(`hist:${b.id}`);
+    return { ...changeRows(records), months: n, since: hist && hist.key === historyKey(b.config) ? hist.since : null };
   } catch (e) { return fail(e); }
 });
 
